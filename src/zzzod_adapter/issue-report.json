@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "reports": [
+    {
+      "configType": "ZzzOdConfig",
+      "archivePrefix": "zzzod",
+      "installationPathField": "RootPath",
+      "installationFiles": [
+        ".log/log.txt"
+      ],
+      "installationConfigurationFiles": [
+        "config/one_dragon.yml"
+      ]
+    }
+  ]
+}
