@@ -10,7 +10,8 @@
       ],
       "installationConfigurationFiles": [
         "config/one_dragon.yml"
-      ]
+      ],
+      "displayName": "ZZZ-OD"
     }
   ]
 }
