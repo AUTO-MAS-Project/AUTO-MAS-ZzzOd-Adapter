@@ -34,6 +34,8 @@ from zzzod_adapter.tools import instance_dir, write_app_group
         (False, True, False, False, False, "early-cancel"),
         (False, False, False, False, False, "capture-failed"),
         (False, False, False, False, False, "restore-failed"),
+        (True, False, False, False, False, "group-restore-failed"),
+        (True, False, False, False, False, "view-restore-failed"),
         (False, False, False, False, False, "fatal-log"),
         (True, False, False, False, False, "missing-credentials"),
         (True, False, False, False, False, "no-tasks"),
@@ -261,6 +263,27 @@ async def test_worker_persists_result_or_restores_on_cancel(
         monkeypatch.setattr(
             auto_proxy, "restore_instance", Mock(side_effect=OSError("模拟还原失败"))
         )
+    if fault == "group-restore-failed":
+        restore = auto_proxy.restore_instance
+
+        def restore_slot(path, slot_idx, backup):
+            if slot_idx == 1002:
+                raise OSError("模拟第二槽还原失败")
+            restore(path, slot_idx, backup)
+
+        monkeypatch.setattr(auto_proxy, "restore_instance", restore_slot)
+    restore_slots = None
+    if fault == "view-restore-failed":
+        restore_view = auto_proxy.restore_instance_view
+
+        def restore_view_after_run(path):
+            if launched_slots:
+                raise OSError("模拟实例列表还原失败")
+            restore_view(path)
+
+        monkeypatch.setattr(auto_proxy, "restore_instance_view", restore_view_after_run)
+        restore_slots = Mock(wraps=auto_proxy.restore_instance)
+        monkeypatch.setattr(auto_proxy, "restore_instance", restore_slots)
 
     expander.start()
     try:
@@ -279,25 +302,38 @@ async def test_worker_persists_result_or_restores_on_cancel(
     report.assert_awaited_once()
     result = report.await_args.kwargs["report"]
     excluded_second = fault in ("missing-credentials", "no-tasks")
-    failed = fail_second or fault in (
-        "restore-failed",
-        "fatal-log",
-        "missing-credentials",
+    failed_count = int(
+        fail_second
+        or fault
+        in (
+            "restore-failed",
+            "fatal-log",
+            "missing-credentials",
+            "group-restore-failed",
+        )
     )
+    if fault == "view-restore-failed":
+        failed_count = len(users)
     assert result.completed_count == (
-        0 if cancel else len(users) - failed - (fault == "no-tasks")
+        0 if cancel else len(users) - failed_count - (fault == "no-tasks")
     )
-    assert result.uncompleted_count == (len(users) if cancel else int(failed))
+    assert result.uncompleted_count == (len(users) if cancel else failed_count)
     if fault in ("early-cancel", "capture-failed"):
         assert "⚠️ 节点采集不完整" in result.result
     if fault == "restore-failed":
         assert "恢复一条龙配置失败" in result.result
         assert "Success!" not in result.result
+    if fault == "group-restore-failed":
+        assert "模拟第二槽还原失败" in result.result
+    if restore_slots is not None:
+        assert {call.args[1] for call in restore_slots.call_args_list} == {1001, 1002}
+        assert "模拟实例列表还原失败" in result.result
     if not cancel and fault != "capture-failed":
         assert "✅ 成功: Mail" in result.result
         assert "测试失败" not in result.result
         assert "【Account2】" not in result.result
-    assert registry.read_bytes() == original
+    if fault != "view-restore-failed":
+        assert registry.read_bytes() == original
     assert not any(account.is_locked for account in accounts)
     expected_launches = (
         [(1001,), (int(slots[1].name),)]
@@ -340,13 +376,18 @@ async def test_worker_persists_result_or_restores_on_cancel(
             assert user.status == "已取消"
             assert account.Data.ProxyTimes == 0
             assert account.Info.RemainedDay == 3
-        elif (fail_second and i == 1) or fault in ("restore-failed", "fatal-log"):
+        elif (i == 1 and (fail_second or fault == "group-restore-failed")) or fault in (
+            "restore-failed",
+            "view-restore-failed",
+            "fatal-log",
+        ):
             assert user.status == "异常"
             assert account.Data.ProxyTimes == 0
             assert account.Info.RemainedDay == 3
+            assert account.Data.LastProxyStatus == "失败"
         else:
             assert user.status == "完成"
             assert account.Data.ProxyTimes == 1
             assert account.Info.RemainedDay == 2
-    if not cancel and not failed:
+    if not cancel and not failed_count:
         assert accounts[0].Data.LauncherLastGood == "集成"

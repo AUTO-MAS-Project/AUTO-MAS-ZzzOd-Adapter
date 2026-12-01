@@ -20,6 +20,7 @@
 
 import asyncio
 import json
+import os
 import time
 import uuid
 from contextlib import AsyncExitStack, ExitStack, suppress
@@ -371,6 +372,37 @@ class _LogTarget:
     run: TaskUserItem
     entry: ZzzOdUserConfig
     slots: dict[int, str]
+
+
+@dataclass(frozen=True)
+class _LogCursor:
+    identity: tuple[int, int]
+    offset: int
+    tail: bytes
+
+    @classmethod
+    def capture(cls, path: Path) -> "_LogCursor | None":
+        try:
+            with path.open("rb") as file:
+                stat = os.fstat(file.fileno())
+                identity = (stat.st_ino, getattr(stat, "st_birthtime_ns", stat.st_dev))
+                file.seek(max(0, stat.st_size - 128))
+                return cls(identity, stat.st_size, file.read(min(128, stat.st_size)))
+        except OSError:
+            return None
+
+    def offset_for(self, path: Path) -> int | None:
+        try:
+            with path.open("rb") as file:
+                stat = os.fstat(file.fileno())
+                identity = (stat.st_ino, getattr(stat, "st_birthtime_ns", stat.st_dev))
+                if identity == self.identity and stat.st_size >= self.offset:
+                    file.seek(self.offset - len(self.tail))
+                    if file.read(len(self.tail)) == self.tail:
+                        return self.offset
+        except OSError:
+            pass
+        return None
 
 
 class ZzzOdAutoProxyWorker(AutoProxyWorker):
@@ -1139,6 +1171,8 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         try:
             point(self, "start_script")
             self._stop_launcher_for_logs = False
+            log_path = self._resolve_log_file_path()
+            cursor = _LogCursor.capture(log_path)
             await launcher.open_process(
                 path,
                 *launcher_args,
@@ -1149,10 +1183,12 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
             point(self, "run")
             self._last_log_progress = (None, time.monotonic())
             wait_event.clear()
-            # 监视器按本轮时间过滤已有内容。启动时不带上一文件的字节偏移，
-            # 以免轮转或截断发生在启动器与监视器之间，越过新文件的实例标记。
+            # 保留原文件的字节起点，避免跨日或回拨时把旧终态认成本轮结果。
+            # 文件换代或旧边界已被覆写时，让监视器从新文件头读取。
             await monitor.start_monitor_file(
-                self._resolve_log_file_path, started_at, None
+                self._resolve_log_file_path,
+                started_at,
+                cursor.offset_for(log_path) if cursor is not None else None,
             )
             source_started = True
             if analysis is not None:
@@ -1426,7 +1462,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         fatal = None if runtime_failed else _match_fatal(log)
         all_ok = True
 
-        for slot, (user_item, cfg) in self._slot_users.items():
+        for slot, (user_item, _) in self._slot_users.items():
             self._history_users[user_item.user_id] = user_item
             before = self._slot_records_before.get(slot, {})
             after = _judge_after(
@@ -1478,10 +1514,6 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
             await record.set_state(status=record_status)
             if record is not self.cur_user_log:
                 await record.set_state(content=list(self.cur_user_log.content))
-            # 每轮同步最终状态，成功计数在整个补跑期间每个账号只增加一次。
-            await self._persist_multi_user_result(
-                cfg, ok, slot in self._multi_succeeded
-            )
             if ok:
                 self._multi_succeeded.add(slot)
 
@@ -1525,21 +1557,12 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         await cfg.commit()
 
     async def _persist_multi_user_result(
-        self, cfg: ZzzOdUserConfig, ok: bool, succeeded_before: bool
+        self, cfg: ZzzOdUserConfig, user: TaskUserItem, *, count_success: bool
     ) -> None:
-        """多实例切换：逐账号写回代理数据（对齐 _persist_user_run_result 语义）。
-
-        每轮同步成败状态，首次成功才累计次数，避免其他账号失败导致的重跑
-        重复计次；后续失败仍需如实落盘。
-        """
-
-        if ok:
-            if succeeded_before:
-                cfg.Data.LastProxyStatus = "成功"
-                await cfg.commit()
-            else:
-                await self._apply_proxy_success(cfg)
-        else:
+        """恢复结束后，按账号只计一次有效成功并保存最终异常。"""
+        if count_success:
+            await self._apply_proxy_success(cfg)
+        if user.status == "异常":
             cfg.Data.LastProxyStatus = "失败"
             await cfg.commit()
 
@@ -1548,7 +1571,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
 
         await push_dispatch_log(self.script_info, line)
 
-    async def _restore_injection(self) -> None:
+    async def _restore_injection(self) -> set[uuid.UUID]:
         """恢复注入现场（注入模式接管过时生效；幂等，恢复一次后置空）。
 
         先还原合成视图（原生注册表回来，含原生 instance_run），再逐槽恢复
@@ -1558,7 +1581,12 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         计划次数等周期进度）都是恢复前取快照、恢复后原样写回。
         """
 
-        restore_instance_view(self.script_root_path)
+        view_error = ""
+        try:
+            restore_instance_view(self.script_root_path)
+        except OSError as error:
+            view_error = f"原生实例列表: {error}"
+            logger.opt(exception=True).warning(f"恢复一条龙实例列表失败：{error}")
         slots, self._injected_slots = self._injected_slots, []
         slot_owner_items = {
             slot: user_item for slot, (user_item, _) in self._slot_users.items()
@@ -1567,9 +1595,6 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         self._slot_records_before = {}
         self._slot_record_files = {}
         self._multi_uids = set()
-        self._multi_succeeded = set()
-        if not slots:
-            return
         failed: list[tuple[int, str]] = []
         for slot, backup_dir in slots:
             if backup_dir is None or not backup_dir.is_dir():
@@ -1604,14 +1629,22 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                     f"恢复 ZZZ-OD 槽 {slot} 注入现场失败: {e}"
                 )
                 failed.append((slot, str(e)))
-        if failed:
+        affected: dict[uuid.UUID, tuple[TaskUserItem, list[str]]] = {}
+        if view_error:
+            owners = (
+                slot_owner_items.values() if slot_owner_items else (self.cur_user_item,)
+            )
+            affected = {user.uid: (user, [view_error]) for user in owners}
+        for slot, reason in failed:
+            user = slot_owner_items.get(slot) or self.cur_user_item
+            affected.setdefault(user.uid, (user, []))[1].append(f"槽 {slot}: {reason}")
+        if affected:
             self.run_complete = False
             # 配置未完整恢复时保留现场，不能因实际运行账号已完成就自动关机。
             self._shutdown_after_success = False
-            # 失败槽里留着 MAS 注入内容：只标该槽对应的用户，不牵连已恢复成功的槽
-            for slot, reason in failed:
-                user_item = slot_owner_items.get(slot) or self.cur_user_item
-                status = f"恢复一条龙配置失败: {reason}"
+            # 单槽失败只影响其账号，实例列表失败影响本轮用到的所有账号。
+            for user_item, reasons in affected.values():
+                status = "恢复一条龙配置失败: " + "；".join(reasons)
                 records = user_item.iter_history_logs()
                 if records:
                     await records[-1][1].set_state(status=status)
@@ -1627,10 +1660,14 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                     level="error",
                     message=(
                         "恢复 ZZZ-OD 注入现场失败，原生配置可能残留 MAS 内容: "
-                        + "；".join(f"槽 {slot}: {reason}" for slot, reason in failed)
+                        + "；".join(
+                            ([view_error] if view_error else [])
+                            + [f"槽 {slot}: {reason}" for slot, reason in failed]
+                        )
                     ),
                 ),
             )
+        return set(affected)
 
     async def check_log(self, log_content: list[str], latest_time: datetime) -> None:
         """按内置日志监控运行；致命错误与超时立即终止，进程退出触发统一终判。"""
@@ -1714,9 +1751,17 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 await self.log_monitor.stop()
         await self.kill_managed_process(kill_game=self._mas_should_close_game())
         await self._publish_log_nodes()
-        await self._restore_injection()
+        group_slots = tuple(self._slot_users.items()) if self._multi_ran else ()
+        restore_failed = await self._restore_injection()
 
         # 写入历史记录（对齐 General/SRC/MaaEnd/Okww/BetterGI 行为）
+        for slot, (user, cfg) in group_slots:
+            await self._persist_multi_user_result(
+                cfg,
+                user,
+                count_success=slot in self._multi_succeeded
+                and user.uid not in restore_failed,
+            )
         await self._persist_user_run_result()
 
         history_records = []

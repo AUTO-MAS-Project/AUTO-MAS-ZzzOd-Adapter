@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from hashlib import sha256
 
 from auto_mas_core.log_flow import LineRule, Node, SimpleFlowDeclaration
 
@@ -69,6 +70,7 @@ class ZzzOdNodes:
                                     "node_type": "应用",
                                     "text": title,
                                     "status": "skipped",
+                                    "revision": 1,
                                 }
                             ),
                         ),
@@ -113,12 +115,15 @@ class ZzzOdNodes:
         pending: Mapping[str, str],
     ) -> None:
         successful = result == "成功"
+        previous = state.applications.get(title)
+        revision = previous[0].revision + 1 if previous is not None else 1
         text = f"{title}（{detail}）" if detail and not successful else title
         application = node.model_copy(
             update={
                 "node_type": "应用",
                 "text": text,
                 "status": "success" if successful else "failed",
+                "revision": revision,
             }
         )
         warnings = (
@@ -128,6 +133,7 @@ class ZzzOdNodes:
                         "node_type": "异常",
                         "text": f"{title}（{reason}）",
                         "status": "exception",
+                        "revision": revision,
                     }
                 )
                 for reason in dict.fromkeys(pending.values())
@@ -148,6 +154,9 @@ class ZzzOdNodes:
                     "node_type": "剩余体力",
                     "text": f"🔋 剩余体力: {energy[1]}",
                     "status": "info",
+                    "revision": state.energy.revision + 1
+                    if state.energy is not None
+                    else 1,
                 }
             )
 
@@ -169,17 +178,24 @@ class ZzzOdNodes:
         for slot, label in slot_labels.items():
             if (state := self._instances.get(slot)) is None:
                 continue
-            detail = [node for app in state.applications.values() for node in app]
+            detail: list[tuple[str, Node]] = []
+            for title, (application, *warnings) in state.applications.items():
+                application_id = sha256(title.encode("utf-8")).hexdigest()[:24]
+                detail.append((f"application/{application_id}", application))
+                detail.extend(
+                    (f"warning/{application_id}/{index}", warning)
+                    for index, warning in enumerate(warnings)
+                )
             if state.energy is not None:
-                detail.append(state.energy)
+                detail.append(("energy", state.energy))
             prefix = f"【{label}】" if len(slot_labels) > 1 else ""
-            for node in detail:
+            for key, node in detail:
                 seq = len(nodes) + 1
                 nodes.append(
                     node.model_copy(
                         update={
                             "sequence": seq,
-                            "node_id": None,
+                            "node_id": f"zzzod/{slot}/{key}",
                             "text": prefix + node.text,
                         }
                     )
