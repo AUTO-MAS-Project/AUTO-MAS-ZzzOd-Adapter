@@ -1,14 +1,13 @@
-"""验证绝区零一条龙编辑块、宿主资源和 wheel 分发。"""
+"""验证绝区零一条龙编辑块、原生前端产物挂载和 wheel 分发。"""
 
 import tomllib
-from html.parser import HTMLParser
 from pathlib import Path
 from shutil import copy2, copytree
 from zipfile import ZipFile
 
 import pytest
 from app.api import plugin_router
-from app.api._config_editors import config_detail_ui
+from app.api._config_editors import config_editor_context
 from app.api.scripts import router as scripts_router
 from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
@@ -31,26 +30,6 @@ SOURCE = Path(__file__).resolve().parents[1]
 NAME = PACKAGE.name
 PAGES = {"script", "user"}
 LOCALES = ("zh-CN", "en-US", "ja-JP")
-
-
-class PanelAssets(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.files = {"script-src": [], "style-src": []}
-
-    def handle_starttag(self, tag, attrs):
-        fields = dict(attrs)
-        assert tag != "style"
-        assert not any(name == "style" or name.startswith("on") for name in fields)
-        if tag == "script":
-            assert fields.get("type") != "module" and "crossorigin" not in fields
-            assert fields["src"].startswith("./")
-            if fields["src"] != "./_host/panel-sdk.js":
-                assert "defer" in fields
-            self.files["script-src"].append(fields["src"][2:])
-        if tag == "link" and fields.get("rel") == "stylesheet":
-            assert fields["href"].startswith("./")
-            self.files["style-src"].append(fields["href"][2:])
 
 
 @pytest.fixture
@@ -93,41 +72,28 @@ async def editor_host(monkeypatch):
 
 
 @pytest.mark.parametrize("page", sorted(PAGES))
-async def test_built_panel_served_under_host_csp(editor_host, page):
+async def test_built_panels_served_for_native_mount(editor_host, page):
     app, frontend = editor_host
     root = f"/api/plugin/{NAME}/ui/{frontend.revision}"
+    page_info = frontend.pages[page]["web"]
+    assert page_info.panelApi == 2
+    assert page_info.entry == f"{page}.js"
+    assert page_info.styles == [f"{page}.css"]
+
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        response = await client.get(f"{root}/{page}.html")
-        assert response.status_code == 200
-        policy = dict(
-            directive.split(" ", 1)
-            for directive in response.headers["Content-Security-Policy"].split("; ")
-        )
-        assert policy["default-src"] == "'none'"
-        assert policy["sandbox"] == "allow-scripts allow-forms"
-        assert all(
-            source.startswith(f"http://test{root}/")
-            for source in policy["connect-src"].split()
-        )
-        assets = PanelAssets()
-        assets.feed(response.text)
-        assert assets.files == {
-            "script-src": ["_host/panel-sdk.js", "assets/main.js"],
-            "style-src": ["_host/panel-base.css", "assets/main.css"],
-        }
-        for directive, mime in (
-            ("script-src", "text/javascript"),
-            ("style-src", "text/css"),
-        ):
-            assert "'unsafe-inline'" not in policy[directive].split()
-            for path in assets.files[directive]:
-                target = f"http://test{root}/{path}"
-                assert target in policy[directive].split()
-                asset = await client.get(target)
-                assert asset.status_code == 200
-                assert asset.headers["Content-Type"].startswith(mime)
+        js_resp = await client.get(f"{root}/{page}.js")
+        assert js_resp.status_code == 200
+        assert js_resp.headers["Content-Type"].startswith("text/javascript")
+        assert js_resp.headers["X-Content-Type-Options"] == "nosniff"
+        assert "__AUTO_MAS_PLUGIN_MODULE__" in js_resp.text
+        assert "__AUTO_MAS_HOST__" in js_resp.text
+
+        css_resp = await client.get(f"{root}/{page}.css")
+        assert css_resp.status_code == 200
+        assert css_resp.headers["Content-Type"].startswith("text/css")
+        assert css_resp.headers["X-Content-Type-Options"] == "nosniff"
 
 
 async def test_editor_blocks_and_scoped_routes(editor_host, tmp_path, monkeypatch):
@@ -140,8 +106,7 @@ async def test_editor_blocks_and_scoped_routes(editor_host, tmp_path, monkeypatc
         "ZzzOd", payload={"Info": {"RootPath": str(installation)}}
     )
     script_id = str(script_uid)
-    _, script_documents = await Config.get_script(script_id)
-    assert config_detail_ui(script, script_documents).blocks == [
+    assert config_editor_context(script).blocks == [
         DeclarativeBlockOut(groups=["Info"]),
         HostBlockOut(name="game_binding"),
         PluginBlockOut(
@@ -153,8 +118,7 @@ async def test_editor_blocks_and_scoped_routes(editor_host, tmp_path, monkeypatc
 
     user_uid, user = await Config.add_user(script_id)
     user_id = str(user_uid)
-    _, user_documents = await Config.get_user(script_id, user_id)
-    ui = config_detail_ui(user, user_documents)
+    ui = config_editor_context(user)
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
         HostBlockOut(name="native_session"),
@@ -280,11 +244,16 @@ def test_wheel_contains_ui_and_locales(tmp_path, monkeypatch):
     wheel = tmp_path / build_wheel(str(tmp_path))
     with ZipFile(wheel) as archive:
         paths = {
-            f"{NAME}/ui/manifest.json",
-            f"{NAME}/ui/script.html",
-            f"{NAME}/ui/user.html",
-            f"{NAME}/ui/assets/main.js",
-            f"{NAME}/ui/assets/main.css",
+            *(
+                f"{NAME}/ui/{entry}"
+                for entry in (
+                    "manifest.json",
+                    "script.js",
+                    "script.css",
+                    "user.js",
+                    "user.css",
+                )
+            ),
             *(f"{NAME}/i18n/{locale}.json" for locale in LOCALES),
         }
         assets = {

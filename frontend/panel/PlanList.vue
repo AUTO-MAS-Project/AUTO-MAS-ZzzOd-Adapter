@@ -1,11 +1,17 @@
 <script setup lang="ts">
+import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
+  DeleteOutlined,
+  PlusOutlined,
+} from '@ant-design/icons-vue'
 import { usePanel, type Value } from './bridge'
 import FieldInput from './FieldInput.vue'
 import type { Category, Plan, PlanColumn } from './TaskSettings.vue'
 
 const props = defineProps<{ columns: PlanColumn[]; newItem: Plan; categories: Category[] }>()
 const plans = defineModel<Plan[]>({ required: true })
-const { t } = usePanel()
+const { disabled, t } = usePanel()
 
 const categoryOf = (plan: Plan) =>
   props.categories.find(category => category.name === plan.category_name)
@@ -64,44 +70,55 @@ function remove(index: number) {
 </script>
 
 <template>
-  <div class="stack">
-    <div v-for="(plan, index) in plans" :key="index" class="line stack">
-      <div class="grid">
-        <FieldInput
-          v-for="column in visibleColumns(plan)"
-          :key="column.field"
-          :label="column.title"
-          :value="plan[column.field] ?? null"
-          :type="column.type === 'number' ? 'number' : undefined"
-          :options="optionsFor(column, plan)"
-          @change="update(plan, column.field, $event)"
-        />
-      </div>
-      <div class="row">
-        <span>{{ t('planRunTimes', { count: Number(plan.run_times) || 0 }) }}</span>
-        <button
-          type="button"
-          :disabled="!index"
-          :aria-label="t('moveUp')"
-          @click="move(index, index - 1)"
-        >
-          ↑
-        </button>
-        <button
-          type="button"
-          :disabled="index === plans.length - 1"
-          :aria-label="t('moveDown')"
-          @click="move(index, index + 1)"
-        >
-          ↓
-        </button>
-        <button type="button" @click="remove(index)">{{ t('planDelete') }}</button>
+  <div class="zzzod-stack">
+    <div v-for="(plan, index) in plans" :key="index" class="zzzod-list-card">
+      <a-row :gutter="16">
+        <a-col v-for="column in visibleColumns(plan)" :key="column.field" :xs="24" :md="12">
+          <FieldInput
+            :label="column.title"
+            :value="plan[column.field] ?? null"
+            :type="column.type === 'number' ? 'number' : undefined"
+            :options="optionsFor(column, plan)"
+            @change="update(plan, column.field, $event)"
+          />
+        </a-col>
+      </a-row>
+
+      <div class="zzzod-plan-footer">
+        <a-tag color="default">{{ t('planRunTimes', { count: Number(plan.run_times) || 0 }) }}</a-tag>
+        <a-space size="small">
+          <a-button
+            size="small"
+            :disabled="disabled || !index"
+            :aria-label="t('moveUp')"
+            @click="move(index, index - 1)"
+          >
+            <template #icon><ArrowUpOutlined /></template>
+          </a-button>
+          <a-button
+            size="small"
+            :disabled="disabled || index === plans.length - 1"
+            :aria-label="t('moveDown')"
+            @click="move(index, index + 1)"
+          >
+            <template #icon><ArrowDownOutlined /></template>
+          </a-button>
+          <a-button size="small" danger :disabled="disabled" @click="remove(index)">
+            <template #icon><DeleteOutlined /></template>
+            {{ t('planDelete') }}
+          </a-button>
+        </a-space>
       </div>
     </div>
-    <div>
-      <button type="button" @click="plans = [...plans, { ...newItem, run_times: 0 }]">
-        {{ t('planAdd') }}
-      </button>
-    </div>
+
+    <a-button
+      type="dashed"
+      block
+      :disabled="disabled"
+      @click="plans = [...plans, { ...newItem, run_times: 0 }]"
+    >
+      <template #icon><PlusOutlined /></template>
+      {{ t('planAdd') }}
+    </a-button>
   </div>
 </template>

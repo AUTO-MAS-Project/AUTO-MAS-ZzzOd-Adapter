@@ -1,33 +1,43 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import draggable from 'vuedraggable'
+import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
+  HolderOutlined,
+  SettingOutlined,
+  SortAscendingOutlined,
+} from '@ant-design/icons-vue'
+import { NoData } from '@auto-mas/ui'
 import { usePanel } from './bridge'
 import TaskSettings from './TaskSettings.vue'
 import type { Task } from './types'
 
-const props = defineProps<{ tasks: Task[]; instanceIdx?: number }>()
+const props = defineProps<{ tasks: Task[]; instanceIdx?: number; disabled?: boolean }>()
 const emit = defineEmits<{ save: [tasks: Task[]] }>()
-const { disabled, t } = usePanel()
+const { disabled: panelDisabled, t } = usePanel()
+const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
 const editing = ref<Task>()
-const dragged = ref<number>()
+
+const draggableTasks = computed({
+  get: () => props.tasks,
+  set: (next: Task[]) => {
+    if (!isDisabled.value) emit('save', next)
+  },
+})
 
 function move(from: number, to: number) {
-  if (disabled.value || from === to) return
+  if (isDisabled.value || from === to) return
   const list = [...props.tasks]
   list.splice(to, 0, list.splice(from, 1)[0])
   emit('save', list)
 }
 
-function drop(index: number) {
-  if (dragged.value !== undefined) move(dragged.value, index)
-  dragged.value = undefined
-}
-
-function toggle(task: Task, event: Event) {
-  const input = event.target as HTMLInputElement
-  input.checked = task.enabled
+function toggle(task: Task, enabled: boolean) {
+  if (isDisabled.value) return
   emit(
     'save',
-    props.tasks.map(item => (item === task ? { ...item, enabled: !item.enabled } : item))
+    props.tasks.map(item => (item === task ? { ...item, enabled } : item))
   )
 }
 
@@ -40,48 +50,71 @@ function sort() {
 </script>
 
 <template>
-  <div class="row">
-    <h3>{{ t('oneDragonConfig') }}</h3>
-    <button type="button" :disabled="!tasks.length" @click="sort">{{ t('sortTasks') }}</button>
+  <div class="zzzod-actions">
+    <span class="zzzod-section-subtitle">{{ t('oneDragonConfig') }}</span>
+    <a-button size="small" :disabled="isDisabled || !tasks.length" @click="sort">
+      <template #icon><SortAscendingOutlined /></template>
+      {{ t('sortTasks') }}
+    </a-button>
   </div>
-  <p v-if="!tasks.length" class="hint">{{ t('noTasks') }}</p>
-  <div v-else class="scroll-list">
-    <div
-      v-for="(task, index) in tasks"
-      :key="task.app_id"
-      class="row line"
-      :draggable="!disabled"
-      @dragstart="dragged = index"
-      @dragend="dragged = undefined"
-      @dragover.prevent
-      @drop.prevent="drop(index)"
-    >
-      <label class="switch-tile">
-        <input type="checkbox" :checked="task.enabled" @change="toggle(task, $event)" />
-        {{ task.app_name }}
-      </label>
-      <button
-        type="button"
-        :disabled="index === 0"
-        :aria-label="t('moveUp') + ' ' + task.app_name"
-        @click="move(index, index - 1)"
-      >
-        ↑
-      </button>
-      <button
-        type="button"
-        :disabled="index === tasks.length - 1"
-        :aria-label="t('moveDown') + ' ' + task.app_name"
-        @click="move(index, index + 1)"
-      >
-        ↓
-      </button>
-      <button v-if="task.configurable" type="button" @click="editing = task">
-        {{ t('taskSettings') }}
-      </button>
-      <span v-else-if="task.jump" class="hint">{{ t('taskNative') }}</span>
-    </div>
-  </div>
+
+  <NoData v-if="!tasks.length" :description="t('noTasks')" />
+
+  <draggable
+    v-else
+    v-model="draggableTasks"
+    item-key="app_id"
+    :animation="200"
+    handle=".zzzod-drag-handle"
+    :disabled="isDisabled"
+    class="zzzod-task-list"
+  >
+    <template #item="{ element: task, index }">
+      <div class="zzzod-task-row" :class="{ 'zzzod-task-row--disabled': !task.enabled }">
+        <span class="zzzod-drag-handle" aria-hidden="true">
+          <HolderOutlined />
+        </span>
+        <a-switch
+          size="small"
+          :checked="task.enabled"
+          :disabled="isDisabled"
+          @change="(checked: boolean | string | number) => toggle(task, Boolean(checked))"
+        />
+        <span class="zzzod-task-name">{{ task.app_name }}</span>
+        <a-space size="small" class="zzzod-task-actions">
+          <a-button
+            size="small"
+            type="text"
+            :disabled="isDisabled || index === 0"
+            :aria-label="t('moveUp') + ' ' + task.app_name"
+            @click="move(index, index - 1)"
+          >
+            <template #icon><ArrowUpOutlined /></template>
+          </a-button>
+          <a-button
+            size="small"
+            type="text"
+            :disabled="isDisabled || index === tasks.length - 1"
+            :aria-label="t('moveDown') + ' ' + task.app_name"
+            @click="move(index, index + 1)"
+          >
+            <template #icon><ArrowDownOutlined /></template>
+          </a-button>
+          <a-button
+            v-if="task.configurable"
+            size="small"
+            :disabled="isDisabled"
+            @click="editing = task"
+          >
+            <template #icon><SettingOutlined /></template>
+            {{ t('taskSettings') }}
+          </a-button>
+          <a-tag v-else-if="task.jump" color="default">{{ t('taskNative') }}</a-tag>
+        </a-space>
+      </div>
+    </template>
+  </draggable>
+
   <TaskSettings
     v-if="editing"
     :key="editing.app_id"
