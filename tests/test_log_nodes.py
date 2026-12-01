@@ -10,8 +10,8 @@ from zzzod_adapter.log_nodes import DECLARATION, ZzzOdNodes
 
 async def test_shared_file_monitor_drains_nodes_without_replaying_old_log(tmp_path):
     path = tmp_path / "one-dragon.log"
-    started = datetime.now().astimezone() - timedelta(seconds=1)
-    current = datetime.now().astimezone()
+    started = datetime.now().astimezone().replace(hour=12, minute=0, second=0)
+    current = started + timedelta(seconds=1)
     seen = []
     ready = asyncio.Event()
 
@@ -20,17 +20,17 @@ async def test_shared_file_monitor_drains_nodes_without_replaying_old_log(tmp_pa
         ready.set()
 
     monitor = LogMonitor((1, 13), "%H:%M:%S.%f", business_callback)
+    previous = started - timedelta(seconds=1)
     path.write_text(
-        f"[{current:%H:%M:%S}.000] 指令[ 领取奖励 ] 执行失败\n", encoding="utf-8"
+        f"[{previous:%H:%M:%S}.000] 指令[ 领取奖励 ] 执行失败\n", encoding="utf-8"
     )
-    offset = path.stat().st_size
     async with analyze_logs(DECLARATION, monitor=monitor) as analysis:
         with path.open("a", encoding="utf-8") as stream:
             stream.write(
                 f"[{current:%H:%M:%S}.001] 开始加载实例配置 101\n"
                 f"[{current:%H:%M:%S}.002] 指令[ 领取奖励 ] 执行成功\n"
             )
-        await monitor.start_monitor_file(lambda: path, started, offset)
+        await monitor.start_monitor_file(lambda: path, started)
         try:
             async with asyncio.timeout(5):
                 await ready.wait()

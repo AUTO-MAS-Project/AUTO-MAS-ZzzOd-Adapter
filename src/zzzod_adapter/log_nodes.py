@@ -7,9 +7,11 @@ from datetime import datetime, timedelta
 
 from auto_mas_core.log_flow import LineRule, Node, SimpleFlowDeclaration
 
-_INSTANCE = re.compile(r"开始加载实例配置 (\d+)\b")
-_TERMINAL = re.compile(r"指令\[ (.+?) \] 执行(成功|失败)(?: 返回状态 (.+))?$")
-_SKIPPED = re.compile(r"应用已完成 (.+)$")
+INSTANCE_PATTERN = re.compile(r"开始加载实例配置 (\d+)\b")
+TERMINAL_PATTERN = re.compile(r"指令\[ (.+?) \] 执行(成功|失败)(?: 返回状态 (.+))?$")
+SKIPPED_PATTERN = re.compile(r"应用已完成 (.+)$")
+LOG_TIME_START, LOG_TIME_END = 1, 13
+LOG_TIME_FORMAT = "%H:%M:%S.%f"
 _ENERGY = re.compile(r"剩余电量 (\d+)$")
 _WARNING_REASONS = frozenset({"驱动盘数量已达到可拥有上限"})
 
@@ -17,9 +19,9 @@ DECLARATION = SimpleFlowDeclaration(
     rules=tuple(
         LineRule(match=pattern.pattern, node_type=kind)
         for kind, pattern in (
-            ("instance", _INSTANCE),
-            ("terminal", _TERMINAL),
-            ("skipped", _SKIPPED),
+            ("instance", INSTANCE_PATTERN),
+            ("terminal", TERMINAL_PATTERN),
+            ("skipped", SKIPPED_PATTERN),
         )
     )
 )
@@ -46,7 +48,7 @@ class ZzzOdNodes:
         pending: dict[str, str] = {}
         for node in nodes:
             if node.node_type == "instance":
-                match = _INSTANCE.search(node.text)
+                match = INSTANCE_PATTERN.search(node.text)
                 current = int(match[1]) if match is not None else None
                 pending.clear()
                 continue
@@ -54,7 +56,9 @@ class ZzzOdNodes:
                 continue
             node = self._timestamp_node(node, started_at)
             state = self._instances.setdefault(current, _InstanceNodes())
-            if node.node_type == "skipped" and (match := _SKIPPED.search(node.text)):
+            if node.node_type == "skipped" and (
+                match := SKIPPED_PATTERN.search(node.text)
+            ):
                 title = match[1].strip()
                 if title in self._application_names:
                     state.applications.setdefault(
@@ -72,7 +76,7 @@ class ZzzOdNodes:
                 pending.clear()
                 continue
             if node.node_type != "terminal" or not (
-                match := _TERMINAL.search(node.text)
+                match := TERMINAL_PATTERN.search(node.text)
             ):
                 continue
             title, result, detail = match.groups()
@@ -89,7 +93,9 @@ class ZzzOdNodes:
     @staticmethod
     def _timestamp_node(node: Node, started_at: datetime) -> Node:
         try:
-            clock = datetime.strptime(node.text[1:13], "%H:%M:%S.%f").time()
+            clock = datetime.strptime(
+                node.text[LOG_TIME_START:LOG_TIME_END], LOG_TIME_FORMAT
+            ).time()
         except ValueError:
             return node
         event = datetime.combine(started_at.date(), clock, tzinfo=started_at.tzinfo)
@@ -144,6 +150,18 @@ class ZzzOdNodes:
                     "status": "info",
                 }
             )
+
+    def preview_attempt(
+        self, nodes: Iterable[Node], slots: Iterable[int], *, started_at: datetime
+    ) -> "ZzzOdNodes":
+        """预览本轮节点，保留前几轮已定稿的结果，等采集截止再写回。"""
+        preview = ZzzOdNodes(self._application_names)
+        preview._instances = {
+            slot: _InstanceNodes(state.applications.copy(), state.energy)
+            for slot, state in self._instances.items()
+        }
+        preview.record_attempt(nodes, slots, started_at=started_at)
+        return preview
 
     def for_account(self, slot_labels: Mapping[int, str]) -> tuple[Node, ...]:
         """按账号运行所属实例输出。原生一号多实例保留各实例的区分。"""

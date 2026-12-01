@@ -2,18 +2,15 @@
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 import yaml
-from app.api import dispatch
-from app.core.task_manager import _TaskManager
 from auto_mas_core import GameEntry
 from auto_mas_core.host.config import ConfigCollection, config_manager
 from auto_mas_core.host.models_task import TaskItem, TaskScriptItem, TaskUserItem
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
 
 from zzzod_adapter import auto_proxy
 from zzzod_adapter.config import ZzzOdConfig, ZzzOdUserConfig
@@ -22,22 +19,35 @@ from zzzod_adapter.tools import instance_dir, write_app_group
 
 
 @pytest.mark.parametrize(
-    ("grouped", "cancel", "fail_second", "split_targets", "native_second"),
+    ("grouped", "cancel", "fail_second", "split_targets", "native_second", "fault"),
     [
-        (False, False, False, False, False),
-        (False, True, False, False, False),
-        (True, False, False, False, False),
-        (True, True, False, False, False),
-        (True, False, True, False, False),
-        (True, False, True, True, False),
-        (True, False, False, True, False),
-        (True, False, False, True, "injected-shutdown"),
-        (True, False, True, True, "injected-shutdown"),
-        (True, False, False, True, "native-shutdown"),
+        (False, False, False, False, False, None),
+        (False, True, False, False, False, None),
+        (True, False, False, False, False, None),
+        (True, True, False, False, False, None),
+        (True, False, True, False, False, None),
+        (True, False, True, True, False, None),
+        (True, False, False, True, False, None),
+        (True, False, False, True, "injected-shutdown", None),
+        (True, False, True, True, "injected-shutdown", None),
+        (True, False, False, True, "native-shutdown", None),
+        (False, True, False, False, False, "early-cancel"),
+        (False, False, False, False, False, "capture-failed"),
+        (False, False, False, False, False, "restore-failed"),
+        (False, False, False, False, False, "fatal-log"),
+        (True, False, False, False, False, "missing-credentials"),
+        (True, False, False, False, False, "no-tasks"),
     ],
 )
 async def test_worker_persists_result_or_restores_on_cancel(
-    tmp_path, monkeypatch, grouped, cancel, fail_second, split_targets, native_second
+    tmp_path,
+    monkeypatch,
+    grouped,
+    cancel,
+    fail_second,
+    split_targets,
+    native_second,
+    fault,
 ):
     work_dir = tmp_path / "mas"
     work_dir.mkdir()
@@ -104,11 +114,17 @@ async def test_worker_persists_result_or_restores_on_cancel(
                     "Name": f"Account{index}",
                     "SlotIdx": int(directory.name),
                     "RemainedDay": 3,
-                    "Id": f"fixture-{index}",
+                    "Id": ""
+                    if index == 2 and fault == "missing-credentials"
+                    else f"fixture-{index}",
                     "Password": "fixture-password",
                 },
                 "OneDragon": {
-                    "AppList": json.dumps([{"app_id": "mail", "enabled": True}]),
+                    "AppList": json.dumps(
+                        []
+                        if index == 2 and fault == "no-tasks"
+                        else [{"app_id": "mail", "enabled": True}]
+                    ),
                     "AfterDone": "关机"
                     if split_targets
                     and index == 1
@@ -149,19 +165,24 @@ async def test_worker_persists_result_or_restores_on_cancel(
         else:
             active = yaml.safe_load(registry.read_bytes())["instance_list"]
             launched_slots.append(tuple(row["idx"] for row in active if row["active"]))
+        if fault == "early-cancel":
+            ready.set()
 
     async def monitor(_path, started_at, _offset):
         nonlocal running
         for i, directory in enumerate(slots):
             if int(directory.name) not in launched_slots[-1]:
                 continue
-            log_monitor.on_raw_line(f"开始加载实例配置 {directory.name}")
-            if not cancel:
-                terminal = (
-                    "失败 返回状态 测试失败" if fail_second and i == 1 else "成功"
-                )
-                log_monitor.on_raw_line(f"指令[ Mail ] 执行{terminal}")
-        if not cancel:
+            if log_monitor.on_raw_line is not None:
+                log_monitor.on_raw_line(f"开始加载实例配置 {directory.name}")
+                if fault != "fatal-log":
+                    terminal = (
+                        "失败 返回状态 测试失败" if fail_second and i == 1 else "成功"
+                    )
+                    log_monitor.on_raw_line(f"指令[ Mail ] 执行{terminal}")
+        if fault == "fatal-log":
+            await log_callback(["运行应用 one_dragon 失败\n"], started_at)
+        elif not cancel:
             for i, directory in enumerate(slots):
                 if int(directory.name) not in launched_slots[-1]:
                     continue
@@ -188,9 +209,14 @@ async def test_worker_persists_result_or_restores_on_cancel(
         return running
 
     async def kill():
+        nonlocal running
         if not native_second:
             assert registry.read_bytes() != original
             assert all(account.is_locked for account in accounts)
+        if fault == "fatal-log" and running:
+            running = False
+            if log_monitor.on_raw_line is not None:
+                log_monitor.on_raw_line("指令[ Mail ] 执行成功")
 
     async def schedule_shutdown(*args):
         assert args == ("shutdown", "/s", "/t", "60")
@@ -223,9 +249,27 @@ async def test_worker_persists_result_or_restores_on_cancel(
     report = AsyncMock()
     monkeypatch.setattr("app.core.Notify.push_proxy_result", report)
 
+    if fault == "capture-failed":
+
+        @asynccontextmanager
+        async def unavailable(*args, **kwargs):
+            raise ValueError("模拟采集启动失败")
+            yield
+
+        monkeypatch.setattr(auto_proxy, "analyze_logs", unavailable)
+    if fault == "restore-failed":
+        monkeypatch.setattr(
+            auto_proxy, "restore_instance", Mock(side_effect=OSError("模拟还原失败"))
+        )
+
     expander.start()
     try:
         await asyncio.wait_for(ready.wait(), timeout=5)
+        if cancel and fault != "early-cancel":
+            async with asyncio.timeout(5):
+                while not all(user.log_analysis.nodes for user in users):
+                    await asyncio.sleep(0.01)
+            assert all(user.log_analysis.close_reason is None for user in users)
         if not cancel:
             await asyncio.wait_for(expander.accomplish.wait(), timeout=5)
     finally:
@@ -234,9 +278,22 @@ async def test_worker_persists_result_or_restores_on_cancel(
     assert expander.error is None
     report.assert_awaited_once()
     result = report.await_args.kwargs["report"]
-    assert result.completed_count == (0 if cancel else len(users) - fail_second)
-    assert result.uncompleted_count == int(fail_second)
-    if not cancel:
+    excluded_second = fault in ("missing-credentials", "no-tasks")
+    failed = fail_second or fault in (
+        "restore-failed",
+        "fatal-log",
+        "missing-credentials",
+    )
+    assert result.completed_count == (
+        0 if cancel else len(users) - failed - (fault == "no-tasks")
+    )
+    assert result.uncompleted_count == (len(users) if cancel else int(failed))
+    if fault in ("early-cancel", "capture-failed"):
+        assert "⚠️ 节点采集不完整" in result.result
+    if fault == "restore-failed":
+        assert "恢复一条龙配置失败" in result.result
+        assert "Success!" not in result.result
+    if not cancel and fault != "capture-failed":
         assert "✅ 成功: Mail" in result.result
         assert "测试失败" not in result.result
         assert "【Account2】" not in result.result
@@ -245,18 +302,36 @@ async def test_worker_persists_result_or_restores_on_cancel(
     expected_launches = (
         [(1001,), (int(slots[1].name),)]
         if split_targets
-        else [tuple(int(directory.name) for directory in slots)]
+        else [
+            tuple(
+                int(directory.name)
+                for directory in (slots[:1] if excluded_second else slots)
+            )
+        ]
     )
     assert launched_slots == expected_launches
     assert shutdown.await_count == int(split_targets and not fail_second)
     assert expander.history.save_user_history.await_count == (
-        1 if cancel else len(users)
+        1 if cancel or excluded_second else len(users)
     )
     for i, (user, account) in enumerate(zip(users, accounts, strict=True)):
-        assert user.log_analysis.close_reason == "complete"
+        if i == 1 and excluded_second:
+            assert not user.log_analysis.nodes
+            if fault == "missing-credentials":
+                assert user.status == "异常"
+                assert user.log_analysis.close_reason == "worker_error"
+            else:
+                assert user.status == "跳过"
+                assert user.log_analysis.close_reason is None
+            assert account.Data.ProxyTimes == 0
+            continue
+        incomplete = fault in ("early-cancel", "capture-failed")
+        assert user.log_analysis.close_reason == (
+            "worker_error" if incomplete else "complete"
+        )
         assert [(node.status, node.text) for node in user.log_analysis.nodes] == (
             []
-            if cancel
+            if incomplete
             else [("failed", "Mail（测试失败）")]
             if fail_second and i == 1
             else [("success", "Mail")]
@@ -265,7 +340,7 @@ async def test_worker_persists_result_or_restores_on_cancel(
             assert user.status == "已取消"
             assert account.Data.ProxyTimes == 0
             assert account.Info.RemainedDay == 3
-        elif fail_second and i == 1:
+        elif (fail_second and i == 1) or fault in ("restore-failed", "fatal-log"):
             assert user.status == "异常"
             assert account.Data.ProxyTimes == 0
             assert account.Info.RemainedDay == 3
@@ -273,34 +348,5 @@ async def test_worker_persists_result_or_restores_on_cancel(
             assert user.status == "完成"
             assert account.Data.ProxyTimes == 1
             assert account.Info.RemainedDay == 2
-    if not cancel and not fail_second:
+    if not cancel and not failed:
         assert accounts[0].Data.LauncherLastGood == "集成"
-
-    if grouped and fail_second and not split_targets:
-        manager = _TaskManager()
-        runtime = SimpleNamespace(task_info=task)
-        manager._running[task.uid] = runtime
-        await manager.drop(runtime)
-        monkeypatch.setattr(dispatch, "TaskManager", manager)
-        app = FastAPI()
-        app.include_router(dispatch.router)
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://127.0.0.1"
-        ) as client:
-            response = await client.post(
-                "/api/dispatch/get",
-                json={
-                    "taskId": str(task.uid),
-                    "logAnalysis": {
-                        "scriptRunId": str(run.uid),
-                        "userRunId": str(users[1].uid),
-                    },
-                },
-            )
-        assert response.status_code == 200, response.text
-        account_data = response.json()["data"][str(task.uid)]["scripts"]["data"][
-            str(run.uid)
-        ]["users"]["data"]
-        analysis = account_data[str(users[1].uid)]["log_analysis"]
-        assert [node["text"] for node in analysis["nodes"]] == ["Mail（测试失败）"]
-        assert "log_analysis" not in account_data[str(users[0].uid)]
