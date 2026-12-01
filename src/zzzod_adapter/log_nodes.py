@@ -1,0 +1,169 @@
+"""将一条龙日志中的应用结果按实例归并为 LogFlow 节点。"""
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from auto_mas_core.log_flow import LineRule, Node, SimpleFlowDeclaration
+
+_INSTANCE = re.compile(r"开始加载实例配置 (\d+)\b")
+_TERMINAL = re.compile(r"指令\[ (.+?) \] 执行(成功|失败)(?: 返回状态 (.+))?$")
+_SKIPPED = re.compile(r"应用已完成 (.+)$")
+_ENERGY = re.compile(r"剩余电量 (\d+)$")
+_WARNING_REASONS = frozenset({"驱动盘数量已达到可拥有上限"})
+
+DECLARATION = SimpleFlowDeclaration(
+    rules=tuple(
+        LineRule(match=pattern.pattern, node_type=kind)
+        for kind, pattern in (
+            ("instance", _INSTANCE),
+            ("terminal", _TERMINAL),
+            ("skipped", _SKIPPED),
+        )
+    )
+)
+
+
+@dataclass
+class _InstanceNodes:
+    applications: dict[str, tuple[Node, ...]] = field(default_factory=dict)
+    energy: Node | None = None
+
+
+class ZzzOdNodes:
+    """保留真实终态与重跑顺序，同一应用的重试跳过只补缺失结果。"""
+
+    def __init__(self, application_names: Iterable[str]) -> None:
+        self._application_names = frozenset(application_names)
+        self._instances: dict[int, _InstanceNodes] = {}
+
+    def record_attempt(
+        self, nodes: Iterable[Node], slots: Iterable[int], *, started_at: datetime
+    ) -> None:
+        allowed = frozenset(slots)
+        current = next(iter(allowed)) if len(allowed) == 1 else None
+        pending: dict[str, str] = {}
+        for node in nodes:
+            if node.node_type == "instance":
+                match = _INSTANCE.search(node.text)
+                current = int(match[1]) if match is not None else None
+                pending.clear()
+                continue
+            if current is None or current not in allowed:
+                continue
+            node = self._timestamp_node(node, started_at)
+            state = self._instances.setdefault(current, _InstanceNodes())
+            if node.node_type == "skipped" and (match := _SKIPPED.search(node.text)):
+                title = match[1].strip()
+                if title in self._application_names:
+                    state.applications.setdefault(
+                        title,
+                        (
+                            node.model_copy(
+                                update={
+                                    "node_type": "应用",
+                                    "text": title,
+                                    "status": "skipped",
+                                }
+                            ),
+                        ),
+                    )
+                pending.clear()
+                continue
+            if node.node_type != "terminal" or not (
+                match := _TERMINAL.search(node.text)
+            ):
+                continue
+            title, result, detail = match.groups()
+            if title not in self._application_names:
+                if result == "失败" and detail in _WARNING_REASONS:
+                    pending[title] = detail
+                else:
+                    pending.pop(title, None)
+                continue
+            if title != "通知" or result != "失败":
+                self._record_application(state, node, title, result, detail, pending)
+            pending.clear()
+
+    @staticmethod
+    def _timestamp_node(node: Node, started_at: datetime) -> Node:
+        try:
+            clock = datetime.strptime(node.text[1:13], "%H:%M:%S.%f").time()
+        except ValueError:
+            return node
+        event = datetime.combine(started_at.date(), clock, tzinfo=started_at.tzinfo)
+        if event < started_at - timedelta(hours=12):
+            event += timedelta(days=1)
+        return node.model_copy(update={"timestamp": event.timestamp()})
+
+    @staticmethod
+    def _record_application(
+        state: _InstanceNodes,
+        node: Node,
+        title: str,
+        result: str,
+        detail: str | None,
+        pending: Mapping[str, str],
+    ) -> None:
+        successful = result == "成功"
+        text = f"{title}（{detail}）" if detail and not successful else title
+        application = node.model_copy(
+            update={
+                "node_type": "应用",
+                "text": text,
+                "status": "success" if successful else "failed",
+            }
+        )
+        warnings = (
+            tuple(
+                node.model_copy(
+                    update={
+                        "node_type": "异常",
+                        "text": f"{title}（{reason}）",
+                        "status": "exception",
+                    }
+                )
+                for reason in dict.fromkeys(pending.values())
+            )
+            if successful
+            else ()
+        )
+        state.applications.pop(title, None)
+        state.applications[title] = (application, *warnings)
+        if (
+            successful
+            and title == "体力刷本"
+            and detail
+            and (energy := _ENERGY.fullmatch(detail))
+        ):
+            state.energy = node.model_copy(
+                update={
+                    "node_type": "剩余体力",
+                    "text": f"🔋 剩余体力: {energy[1]}",
+                    "status": "info",
+                }
+            )
+
+    def for_account(self, slot_labels: Mapping[int, str]) -> tuple[Node, ...]:
+        """按账号运行所属实例输出。原生一号多实例保留各实例的区分。"""
+        nodes: list[Node] = []
+        for slot, label in slot_labels.items():
+            if (state := self._instances.get(slot)) is None:
+                continue
+            detail = [node for app in state.applications.values() for node in app]
+            if state.energy is not None:
+                detail.append(state.energy)
+            prefix = f"【{label}】" if len(slot_labels) > 1 else ""
+            for node in detail:
+                seq = len(nodes) + 1
+                nodes.append(
+                    node.model_copy(
+                        update={
+                            "sequence": seq,
+                            "node_id": None,
+                            "text": prefix + node.text,
+                        }
+                    )
+                )
+        return tuple(nodes)

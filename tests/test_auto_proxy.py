@@ -7,9 +7,13 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import yaml
+from app.api import dispatch
+from app.core.task_manager import _TaskManager
 from auto_mas_core import GameEntry
 from auto_mas_core.host.config import ConfigCollection, config_manager
 from auto_mas_core.host.models_task import TaskItem, TaskScriptItem, TaskUserItem
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 from zzzod_adapter import auto_proxy
 from zzzod_adapter.config import ZzzOdConfig, ZzzOdUserConfig
@@ -111,6 +115,7 @@ async def test_worker_persists_result_or_restores_on_cancel(
                     and native_second != "native-shutdown"
                     else "无",
                 },
+                "Notify": {"PushLogMode": "关闭" if index == 2 else "汇总"},
             },
         )
         await script.users.commit()
@@ -145,8 +150,17 @@ async def test_worker_persists_result_or_restores_on_cancel(
             active = yaml.safe_load(registry.read_bytes())["instance_list"]
             launched_slots.append(tuple(row["idx"] for row in active if row["active"]))
 
-    async def monitor(_path, started_at):
+    async def monitor(_path, started_at, _offset):
         nonlocal running
+        for i, directory in enumerate(slots):
+            if int(directory.name) not in launched_slots[-1]:
+                continue
+            log_monitor.on_raw_line(f"开始加载实例配置 {directory.name}")
+            if not cancel:
+                terminal = (
+                    "失败 返回状态 测试失败" if fail_second and i == 1 else "成功"
+                )
+                log_monitor.on_raw_line(f"指令[ Mail ] 执行{terminal}")
         if not cancel:
             for i, directory in enumerate(slots):
                 if int(directory.name) not in launched_slots[-1]:
@@ -160,9 +174,15 @@ async def test_worker_persists_result_or_restores_on_cancel(
         ready.set()
 
     def monitor_factory(_time_range, _time_format, callback):
-        nonlocal log_callback
+        nonlocal log_callback, log_monitor
         log_callback = callback
-        return SimpleNamespace(start_monitor_file=monitor, stop=AsyncMock())
+        log_monitor = SimpleNamespace(
+            start_monitor_file=monitor,
+            stop=AsyncMock(),
+            on_raw_line=None,
+            on_raw_incomplete=None,
+        )
+        return log_monitor
 
     async def is_running():
         return running
@@ -183,6 +203,7 @@ async def test_worker_persists_result_or_restores_on_cancel(
     monkeypatch.setattr(auto_proxy, "create_subprocess", shutdown)
 
     log_callback = None
+    log_monitor = None
     monkeypatch.setattr(auto_proxy, "Config", SimpleNamespace(ScriptConfig=scripts))
     monkeypatch.setattr(auto_proxy, "LogMonitor", monitor_factory)
     monkeypatch.setattr(
@@ -200,7 +221,7 @@ async def test_worker_persists_result_or_restores_on_cancel(
     )
 
     report = AsyncMock()
-    monkeypatch.setattr("zzzod_adapter.expander.Notify.push_proxy_result", report)
+    monkeypatch.setattr("app.core.Notify.push_proxy_result", report)
 
     expander.start()
     try:
@@ -215,6 +236,10 @@ async def test_worker_persists_result_or_restores_on_cancel(
     result = report.await_args.kwargs["report"]
     assert result.completed_count == (0 if cancel else len(users) - fail_second)
     assert result.uncompleted_count == int(fail_second)
+    if not cancel:
+        assert "✅ 成功: Mail" in result.result
+        assert "测试失败" not in result.result
+        assert "【Account2】" not in result.result
     assert registry.read_bytes() == original
     assert not any(account.is_locked for account in accounts)
     expected_launches = (
@@ -228,6 +253,14 @@ async def test_worker_persists_result_or_restores_on_cancel(
         1 if cancel else len(users)
     )
     for i, (user, account) in enumerate(zip(users, accounts, strict=True)):
+        assert user.log_analysis.close_reason == "complete"
+        assert [(node.status, node.text) for node in user.log_analysis.nodes] == (
+            []
+            if cancel
+            else [("failed", "Mail（测试失败）")]
+            if fail_second and i == 1
+            else [("success", "Mail")]
+        )
         if cancel:
             assert user.status == "已取消"
             assert account.Data.ProxyTimes == 0
@@ -242,3 +275,32 @@ async def test_worker_persists_result_or_restores_on_cancel(
             assert account.Info.RemainedDay == 2
     if not cancel and not fail_second:
         assert accounts[0].Data.LauncherLastGood == "集成"
+
+    if grouped and fail_second and not split_targets:
+        manager = _TaskManager()
+        runtime = SimpleNamespace(task_info=task)
+        manager._running[task.uid] = runtime
+        await manager.drop(runtime)
+        monkeypatch.setattr(dispatch, "TaskManager", manager)
+        app = FastAPI()
+        app.include_router(dispatch.router)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as client:
+            response = await client.post(
+                "/api/dispatch/get",
+                json={
+                    "taskId": str(task.uid),
+                    "logAnalysis": {
+                        "scriptRunId": str(run.uid),
+                        "userRunId": str(users[1].uid),
+                    },
+                },
+            )
+        assert response.status_code == 200, response.text
+        account_data = response.json()["data"][str(task.uid)]["scripts"]["data"][
+            str(run.uid)
+        ]["users"]["data"]
+        analysis = account_data[str(users[1].uid)]["log_analysis"]
+        assert [node["text"] for node in analysis["nodes"]] == ["Mail（测试失败）"]
+        assert "log_analysis" not in account_data[str(users[0].uid)]
