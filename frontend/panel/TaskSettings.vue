@@ -31,7 +31,7 @@ type TaskField = {
 
 const props = defineProps<{ task: Task; instanceIdx?: number }>()
 const emit = defineEmits<{ close: [] }>()
-const { t, get, post, run, report, notify } = usePanel()
+const { disabled, working, t, get, post, run, report, notify } = usePanel()
 const fields = ref<TaskField[]>()
 const categories = ref<Category[]>([])
 const loading = ref(true)
@@ -66,35 +66,42 @@ function save() {
       values,
     })
     emit('close')
-    await notify('success', t('taskConfigSaved'))
+    notify('success', t('taskConfigSaved'))
   })
 }
 </script>
 
 <template>
-  <section class="line stack">
-    <h3>{{ task.app_name }} · {{ t('taskSettings') }}</h3>
-    <p v-if="loading" class="hint">{{ t('loading') }}</p>
-    <template v-for="field in fields" :key="field.field">
-      <PlanList
-        v-if="field.type === 'plan_list'"
-        v-model="field.value as Plan[]"
-        :columns="field.columns ?? []"
-        :new-item="field.newItem ?? {}"
-        :categories="categories"
-      />
-      <FieldInput
-        v-else
-        :label="field.title"
-        :value="field.value as Value"
-        :type="field.type === 'number' ? 'number' : undefined"
-        :options="field.type === 'select' || field.type === 'team' ? field.options : undefined"
-        @change="field.value = $event"
-      />
-    </template>
-    <div class="row">
-      <button type="button" :disabled="!fields?.length" @click="save">{{ t('save') }}</button>
-      <button type="button" @click="emit('close')">{{ t('cancel') }}</button>
-    </div>
-  </section>
+  <a-modal
+    :open="true"
+    :title="`${task.app_name} · ${t('taskSettings')}`"
+    :width="720"
+    :confirm-loading="working"
+    :ok-text="t('save')"
+    :cancel-text="t('cancel')"
+    :ok-button-props="{ disabled: disabled || !fields?.length }"
+    @ok="save"
+    @cancel="emit('close')"
+  >
+    <a-spin v-if="loading" />
+    <a-form v-else layout="vertical" class="zzzod-modal-body">
+      <template v-for="field in fields" :key="field.field">
+        <PlanList
+          v-if="field.type === 'plan_list'"
+          v-model="field.value as Plan[]"
+          :columns="field.columns ?? []"
+          :new-item="field.newItem ?? {}"
+          :categories="categories"
+        />
+        <FieldInput
+          v-else
+          :label="field.title"
+          :value="field.type === 'bool' ? Boolean(field.value) : (field.value as Value)"
+          :type="field.type === 'number' ? 'number' : undefined"
+          :options="field.type === 'select' || field.type === 'team' ? field.options : undefined"
+          @change="field.value = $event"
+        />
+      </template>
+    </a-form>
+  </a-modal>
 </template>

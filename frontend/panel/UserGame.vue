@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { SectionCard } from '@auto-mas/ui'
 import { usePanel, type Value } from './bridge'
 import FieldInput from './FieldInput.vue'
 import type { NativeConfig } from './types'
@@ -7,9 +8,10 @@ import type { NativeConfig } from './types'
 const props = defineProps<{
   native?: NativeConfig
   persistNative: (patch: object) => Promise<void>
+  disabled?: boolean
 }>()
 const emit = defineEmits<{ saveNative: [patch: object] }>()
-const { config, t, run, save, pickExe } = usePanel()
+const { config, t, run, save, pickExe, fieldError } = usePanel()
 
 const regions = computed(() =>
   ['cn', 'cn_b', 'us', 'eu', 'asia', 'twhkmo'].map(value => ({
@@ -30,7 +32,7 @@ const nativeLabels: Record<string, string> = {
 }
 
 const launchFields = computed(() => [
-  { field: 'LaunchArgument', native: 'launch_argument', label: t('launchArgsTitle') },
+  { field: 'LaunchArgument', native: 'launch_argument', label: t('launchArgsTitle'), bool: true },
   {
     field: 'ScreenSize',
     native: 'screen_size',
@@ -46,8 +48,8 @@ const launchFields = computed(() => [
       { value: '1', label: t('fullScreenFullscreen') },
     ],
   },
-  { field: 'PopupWindow', native: 'popup_window', label: t('popupWindow') },
-  { field: 'Dx12', native: 'dx12', label: t('dx12') },
+  { field: 'PopupWindow', native: 'popup_window', label: t('popupWindow'), bool: true },
+  { field: 'Dx12', native: 'dx12', label: t('dx12'), bool: true },
   {
     field: 'Monitor',
     native: 'monitor',
@@ -56,9 +58,14 @@ const launchFields = computed(() => [
   },
   { field: 'LaunchArgumentAdvance', native: 'launch_argument_advance', label: t('advanceArgs') },
 ])
-const launchEnabled = computed(
-  () => props.native?.launchArgs.launch_argument ?? config.value.Game.LaunchArgument
+const launchEnabled = computed(() =>
+  Boolean(props.native?.launchArgs.launch_argument ?? config.value.Game?.LaunchArgument)
 )
+
+function launchValue(field: string, nativeField: string, bool?: boolean): Value {
+  const raw = props.native ? props.native.launchArgs[nativeField] : config.value.Game?.[field]
+  return bool ? Boolean(raw) : (raw ?? '')
+}
 
 function saveManaged(field: string, value: Value) {
   void run(() => save('Game', field, value))
@@ -85,18 +92,15 @@ function chooseGame() {
 </script>
 
 <template>
-  <section class="card stack">
-    <h2>{{ t('gameConfiguration') }}</h2>
-    <div v-if="native" class="grid">
-      <div
-        v-for="field in native.account"
-        :key="field.key"
-        :class="{ row: field.key === 'game_path' }"
-      >
+  <SectionCard variant="plain" :title="t('gameConfiguration')">
+    <a-row v-if="native" :gutter="24">
+      <a-col v-for="field in native.account" :key="field.key" :xs="24" :md="12">
         <FieldInput
           :label="t(nativeLabels[field.key] ?? field.title)"
           :value="field.value"
           :type="field.key === 'password' ? 'password' : 'text'"
+          :browse="field.key === 'game_path'"
+          :disabled="disabled"
           :options="
             field.key === 'game_region'
               ? regions
@@ -107,50 +111,71 @@ function chooseGame() {
                   : undefined
           "
           @change="saveAccount(field.key, $event)"
+          @browse="chooseGame"
         />
-        <button v-if="field.key === 'game_path'" type="button" @click="chooseGame">
-          {{ t('browse') }}
-        </button>
-      </div>
-    </div>
-    <div v-else class="grid">
-      <FieldInput
-        :label="t('gameRegion')"
-        :value="config.Game.GameRegion"
-        :options="regions"
-        @change="saveManaged('GameRegion', $event)"
-      />
-      <FieldInput
-        :label="t('gameLanguage')"
-        :value="config.Game.GameLanguage"
-        :options="languages"
-        @change="saveManaged('GameLanguage', $event)"
-      />
-      <div class="row">
+      </a-col>
+    </a-row>
+
+    <a-row v-else :gutter="24">
+      <a-col :xs="24" :md="12">
+        <FieldInput
+          :label="t('gameRegion')"
+          :value="config.Game?.GameRegion ?? ''"
+          :error="fieldError('Game', 'GameRegion')"
+          :options="regions"
+          :disabled="disabled"
+          @change="saveManaged('GameRegion', $event)"
+        />
+      </a-col>
+      <a-col :xs="24" :md="12">
+        <FieldInput
+          :label="t('gameLanguage')"
+          :value="config.Game?.GameLanguage ?? ''"
+          :error="fieldError('Game', 'GameLanguage')"
+          :options="languages"
+          :disabled="disabled"
+          @change="saveManaged('GameLanguage', $event)"
+        />
+      </a-col>
+      <a-col :xs="24" :md="12">
         <FieldInput
           :label="t('gamePath')"
-          :value="config.Game.GamePath"
+          :value="config.Game?.GamePath ?? null"
+          :error="fieldError('Game', 'GamePath')"
+          browse
+          :disabled="disabled"
           @change="saveManaged('GamePath', $event || null)"
+          @browse="chooseGame"
         />
-        <button type="button" @click="chooseGame">{{ t('browse') }}</button>
-      </div>
-      <FieldInput
-        v-if="config.Game.GameRegion === 'cn_b'"
-        :label="t('bilibiliAccount')"
-        :value="config.Game.BilibiliAccountName"
-        @change="saveManaged('BilibiliAccountName', $event)"
-      />
-    </div>
-    <div class="grid">
-      <template v-for="field in launchFields" :key="field.field">
+      </a-col>
+      <a-col v-if="config.Game?.GameRegion === 'cn_b'" :xs="24" :md="12">
         <FieldInput
-          v-if="field.field === 'LaunchArgument' || launchEnabled"
-          :label="field.label"
-          :value="native ? native.launchArgs[field.native] : config.Game[field.field]"
-          :options="field.options"
-          @change="saveLaunch(field.field, field.native, $event)"
+          :label="t('bilibiliAccount')"
+          :value="config.Game?.BilibiliAccountName ?? ''"
+          :error="fieldError('Game', 'BilibiliAccountName')"
+          :disabled="disabled"
+          @change="saveManaged('BilibiliAccountName', $event)"
         />
+      </a-col>
+    </a-row>
+
+    <a-row :gutter="24">
+      <template v-for="field in launchFields" :key="field.field">
+        <a-col
+          v-if="field.field === 'LaunchArgument' || launchEnabled"
+          :xs="24"
+          :md="field.field === 'LaunchArgument' ? 24 : 12"
+        >
+          <FieldInput
+            :label="field.label"
+            :value="launchValue(field.field, field.native, field.bool)"
+            :error="native ? undefined : fieldError('Game', field.field)"
+            :options="field.options"
+            :disabled="disabled"
+            @change="saveLaunch(field.field, field.native, $event)"
+          />
+        </a-col>
       </template>
-    </div>
-  </section>
+    </a-row>
+  </SectionCard>
 </template>

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { providePanel, type Value } from './bridge'
+import { ImportOutlined } from '@ant-design/icons-vue'
+import { SectionCard } from '@auto-mas/ui'
+import { providePanel, type HostPluginPanelContext, type Value } from './bridge'
 import type { Instance, NativeConfig, Task } from './types'
 import FieldInput from './FieldInput.vue'
 import InstanceManager from './InstanceManager.vue'
@@ -12,11 +14,12 @@ type Context = { rootPath: string; base: 'shared' | 'independent' | 'native' }
 type App = Pick<Task, 'app_id' | 'enabled'>
 type CatalogItem = Omit<Task, 'enabled'> & { default_group: boolean }
 
+const props = defineProps<{ panel: HostPluginPanelContext }>()
 const {
-  ready,
   config,
   revision,
   disabled,
+  working,
   error,
   t,
   report,
@@ -26,15 +29,18 @@ const {
   run,
   save,
   confirm,
-} = providePanel()
+  fieldError,
+} = providePanel(props.panel)
+
 const editor = ref<Context>()
 const instances = ref<Instance[]>([])
 const native = ref<NativeConfig>()
 const catalog = ref<CatalogItem[]>([])
-const importIdx = ref('')
+const importIdx = ref<string | undefined>(undefined)
 const loading = ref(true)
 const needsReload = ref(false)
 const importRevision = ref(0)
+
 const direct = computed(() => editor.value?.base === 'native')
 const taskScope = computed(() =>
   JSON.stringify([
@@ -85,9 +91,8 @@ function getNative(instanceIdx: number) {
 }
 
 watch(
-  [ready, revision],
-  async ([isReady], _, onCleanup) => {
-    if (!isReady) return
+  revision,
+  async (_, __, onCleanup) => {
     let current = true
     onCleanup(() => {
       current = false
@@ -121,9 +126,7 @@ watch(
       }
       if (current) needsReload.value = false
     } catch (cause) {
-      if (current) {
-        report(cause)
-      }
+      if (current) report(cause)
     } finally {
       if (current) loading.value = false
     }
@@ -169,6 +172,7 @@ function saveTasks(tasks: Task[]) {
 }
 
 function importConfig() {
+  if (!importIdx.value) return
   void run(async () => {
     if (!(await confirm(t('importConfirmDesc'), true))) return
     const previousRevision = revision.value
@@ -180,75 +184,130 @@ function importConfig() {
 </script>
 
 <template>
-  <p id="status" role="status" :data-error="error ? '' : undefined">
-    {{ error || (loading ? t('loading') : '') }}
-  </p>
-  <p v-if="needsReload" role="status" class="card">{{ t('importReload') }}</p>
-  <fieldset v-else-if="editor" :disabled="disabled || loading" class="stack">
-    <p v-if="!editor.rootPath" class="hint">{{ t('rootPathRequired') }}</p>
-    <section v-else class="card stack">
-      <template v-if="direct">
-        <div class="grid" v-if="instances.length">
-          <FieldInput
-            :label="t('directInstance')"
-            :value="native ? String(native.instanceIdx) : ''"
-            :options="instanceOptions"
-            @change="selectInstance"
+  <a-form layout="vertical" class="zzzod-panel">
+    <a-alert
+      v-if="error"
+      type="error"
+      show-icon
+      closable
+      :message="error"
+      @close="error = ''"
+    />
+
+    <a-alert v-if="needsReload" type="success" show-icon :message="t('importReload')" />
+
+    <a-spin v-else-if="loading && !editor" />
+
+    <template v-else-if="editor">
+      <a-alert
+        v-if="!editor.rootPath"
+        type="info"
+        show-icon
+        :message="t('rootPathRequired')"
+      />
+
+      <template v-else>
+        <SectionCard v-if="direct" variant="plain" :title="t('directInstance')">
+          <a-row v-if="instances.length" :gutter="24">
+            <a-col :xs="24" :md="12">
+              <FieldInput
+                :label="t('directInstance')"
+                :value="native ? String(native.instanceIdx) : ''"
+                :options="instanceOptions"
+                :disabled="loading"
+                @change="selectInstance"
+              />
+            </a-col>
+            <a-col v-if="native" :xs="24" :md="12">
+              <FieldInput
+                :label="t('directInstanceRun')"
+                :value="native.instanceRun"
+                :options="[
+                  { value: '仅运行当前', label: t('instanceRunCurrent') },
+                  { value: '全部实例', label: t('instanceRunAll') },
+                ]"
+                :disabled="loading"
+                @change="saveNative({ instanceRun: $event })"
+              />
+            </a-col>
+          </a-row>
+          <a-alert
+            v-else
+            type="info"
+            show-icon
+            :message="t('directPickInstanceFirst')"
           />
-          <FieldInput
-            v-if="native"
-            :label="t('directInstanceRun')"
-            :value="native.instanceRun"
-            :options="[
-              { value: '仅运行当前', label: t('instanceRunCurrent') },
-              { value: '全部实例', label: t('instanceRunAll') },
-            ]"
-            @change="saveNative({ instanceRun: $event })"
+          <InstanceManager
+            :instances="instances"
+            :update-instances="updateInstances"
+            :disabled="loading"
           />
-        </div>
-        <p v-else class="hint">{{ t('directPickInstanceFirst') }}</p>
-        <InstanceManager :instances="instances" :update-instances="updateInstances" />
+        </SectionCard>
+
+        <SectionCard v-else-if="instances.length" variant="plain" :title="t('quickImport')">
+          <div class="zzzod-import-row">
+            <a-select
+              v-model:value="importIdx"
+              size="large"
+              :options="instanceOptions"
+              :placeholder="t('importPlaceholder')"
+              :disabled="disabled || loading"
+              allow-clear
+            />
+            <a-button
+              type="primary"
+              size="large"
+              :disabled="disabled || loading || !importIdx"
+              :loading="working"
+              @click="importConfig"
+            >
+              <template #icon><ImportOutlined /></template>
+              {{ t('import') }}
+            </a-button>
+          </div>
+        </SectionCard>
       </template>
-      <div v-else-if="instances.length" class="row">
-        <label>
-          {{ t('quickImport') }}
-          <select v-model="importIdx">
-            <option disabled value="">{{ t('importPlaceholder') }}</option>
-            <option v-for="item in instanceOptions" :key="item.value" :value="item.value">
-              {{ item.label }}
-            </option>
-          </select>
-        </label>
-        <button type="button" :disabled="!importIdx" @click="importConfig">
-          {{ t('import') }}
-        </button>
-      </div>
-    </section>
-    <template v-if="!direct || native">
-      <UserGame :native="native" :persist-native="persistNative" @save-native="saveNative" />
-      <section class="card stack">
-        <FieldInput
-          :label="t('afterDone')"
-          :value="native?.afterDone ?? config.OneDragon.AfterDone"
-          :options="afterDoneOptions"
-          @change="
-            direct
-              ? saveNative({ afterDone: $event })
-              : run(() => save('OneDragon', 'AfterDone', $event))
-          "
+
+      <template v-if="!direct || native">
+        <UserGame
+          :native="native"
+          :persist-native="persistNative"
+          :disabled="loading"
+          @save-native="saveNative"
         />
-        <template v-if="editor.rootPath">
-          <TaskBoard
-            v-if="taskList"
-            :key="'tasks' + taskScope"
-            :tasks="taskList"
-            :instance-idx="native?.instanceIdx"
-            @save="saveTasks"
-          />
-          <p v-else class="field-error">{{ t('appListInvalid') }}</p>
-          <TeamSettings :key="'teams' + taskScope" :instance-idx="native?.instanceIdx" />
-        </template>
-      </section>
+
+        <SectionCard variant="plain" :title="t('oneDragonConfig')">
+          <a-row :gutter="24">
+            <a-col :xs="24" :md="12">
+              <FieldInput
+                :label="t('afterDone')"
+                :value="native?.afterDone ?? config.OneDragon?.AfterDone ?? ''"
+                :error="direct ? undefined : fieldError('OneDragon', 'AfterDone')"
+                :options="afterDoneOptions"
+                :disabled="loading"
+                @change="
+                  direct
+                    ? saveNative({ afterDone: $event })
+                    : run(() => save('OneDragon', 'AfterDone', $event))
+                "
+              />
+            </a-col>
+          </a-row>
+
+          <template v-if="editor.rootPath">
+            <TaskBoard
+              v-if="taskList"
+              :key="'tasks' + taskScope"
+              :tasks="taskList"
+              :instance-idx="native?.instanceIdx"
+              :disabled="loading"
+              @save="saveTasks"
+            />
+            <a-alert v-else type="error" show-icon :message="t('appListInvalid')" />
+            <TeamSettings :key="'teams' + taskScope" :instance-idx="native?.instanceIdx" />
+          </template>
+        </SectionCard>
+      </template>
     </template>
-  </fieldset>
+  </a-form>
 </template>

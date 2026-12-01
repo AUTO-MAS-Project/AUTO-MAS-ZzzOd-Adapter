@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { providePanel, type Value } from './bridge'
+import { SectionCard, StatusChip } from '@auto-mas/ui'
+import { providePanel, type HostPluginPanelContext, type Value } from './bridge'
 import FieldInput from './FieldInput.vue'
 import SlotManager from './SlotManager.vue'
 
-const { config, ready, disabled, error, revision, t, report, get, context, run, save, pickExe } =
-  providePanel()
+const props = defineProps<{ panel: HostPluginPanelContext }>()
+const { config, error, revision, t, report, get, context, run, save, pickExe, fieldError } =
+  providePanel(props.panel)
+
 const rootPath = ref('')
 const launchers = ref<{ original_available: boolean; integrated_available: boolean }>()
+const loadingContext = ref(true)
 const limits = [
   { field: 'HardTimeLimit', label: 'hardTimeLimit', min: 1 },
   { field: 'ProxyTimesLimit', label: 'dailyLimit', min: 0 },
@@ -16,13 +20,13 @@ const limits = [
 ]
 
 watch(
-  [ready, revision],
-  async ([isReady], _, onCleanup) => {
-    if (!isReady) return
+  revision,
+  async (_, __, onCleanup) => {
     let current = true
     onCleanup(() => {
       current = false
     })
+    loadingContext.value = true
     try {
       const status = await context<{ rootPath: string }>()
       if (!current) return
@@ -34,6 +38,8 @@ watch(
       }
     } catch (cause) {
       if (current) report(cause)
+    } finally {
+      if (current) loadingContext.value = false
     }
   },
   { immediate: true }
@@ -52,87 +58,120 @@ function chooseGame() {
 </script>
 
 <template>
-  <p id="status" role="status" :data-error="error ? '' : undefined">
-    {{ error || (!ready ? t('loading') : '') }}
-  </p>
-  <template v-if="ready">
-    <section class="card">
-      <h2>{{ t('gameConfiguration') }}</h2>
-      <fieldset :disabled="disabled" class="stack">
-        <FieldInput
-          :label="t('accountSwitch')"
-          :value="config.Game.AccountSwitch"
-          :options="[
-            { value: '单实例切换', label: t('accountSwitchSingle') },
-            { value: '多实例切换', label: t('accountSwitchMulti') },
-          ]"
-          @change="saveGame('AccountSwitch', $event)"
-        />
-        <FieldInput
-          :label="t('enableGameConfiguration')"
-          :value="config.Game.Enabled"
-          @change="saveGame('Enabled', $event)"
-        />
-        <fieldset v-if="config.Game.Enabled" class="grid">
-          <div class="row">
+  <a-form layout="vertical" class="zzzod-panel">
+    <a-alert
+      v-if="error"
+      type="error"
+      show-icon
+      closable
+      :message="error"
+      @close="error = ''"
+    />
+
+    <SectionCard variant="plain" :title="t('gameConfiguration')">
+      <a-row :gutter="24">
+        <a-col :xs="24" :md="12">
+          <FieldInput
+            :label="t('accountSwitch')"
+            :value="config.Game?.AccountSwitch ?? ''"
+            :error="fieldError('Game', 'AccountSwitch')"
+            :options="[
+              { value: '单实例切换', label: t('accountSwitchSingle') },
+              { value: '多实例切换', label: t('accountSwitchMulti') },
+            ]"
+            @change="saveGame('AccountSwitch', $event)"
+          />
+        </a-col>
+        <a-col :xs="24" :md="12">
+          <FieldInput
+            :label="t('enableGameConfiguration')"
+            :value="Boolean(config.Game?.Enabled)"
+            @change="saveGame('Enabled', $event)"
+          />
+        </a-col>
+        <template v-if="config.Game?.Enabled">
+          <a-col :xs="24" :md="12">
             <FieldInput
               :label="t('gamePath')"
-              :value="config.Game.Path"
+              :value="config.Game?.Path ?? null"
+              :error="fieldError('Game', 'Path')"
+              browse
               @change="saveGame('Path', $event || null)"
+              @browse="chooseGame"
             />
-            <button type="button" @click="chooseGame">{{ t('browse') }}</button>
-          </div>
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <FieldInput
+              :label="t('gameArguments')"
+              :value="config.Game?.Arguments ?? ''"
+              :error="fieldError('Game', 'Arguments')"
+              @change="saveGame('Arguments', $event)"
+            />
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <FieldInput
+              :label="t('startupWait')"
+              :value="config.Game?.WaitTime ?? null"
+              :error="fieldError('Game', 'WaitTime')"
+              type="number"
+              :min="0"
+              :max="9999"
+              @change="saveGame('WaitTime', $event)"
+            />
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <FieldInput
+              :label="t('launchGameBeforeTask')"
+              :value="Boolean(config.Game?.LaunchBeforeTask)"
+              @change="saveGame('LaunchBeforeTask', $event)"
+            />
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <FieldInput
+              :label="t('closeGameOnFinish')"
+              :value="Boolean(config.Game?.CloseOnFinish)"
+              @change="saveGame('CloseOnFinish', $event)"
+            />
+          </a-col>
+        </template>
+      </a-row>
+    </SectionCard>
+
+    <SectionCard variant="plain" :title="t('runConfiguration')">
+      <a-row :gutter="24">
+        <a-col v-for="limit in limits" :key="limit.field" :xs="24" :md="12">
           <FieldInput
-            :label="t('gameArguments')"
-            :value="config.Game.Arguments"
-            @change="saveGame('Arguments', $event)"
-          />
-          <FieldInput
-            :label="t('startupWait')"
-            :value="config.Game.WaitTime"
+            :label="t(limit.label)"
+            :value="config.Run?.[limit.field] ?? null"
+            :error="fieldError('Run', limit.field)"
             type="number"
-            :min="0"
+            :min="limit.min"
             :max="9999"
-            @change="saveGame('WaitTime', $event)"
+            @change="run(() => save('Run', limit.field, $event))"
           />
-          <FieldInput
-            :label="t('launchGameBeforeTask')"
-            :value="config.Game.LaunchBeforeTask"
-            @change="saveGame('LaunchBeforeTask', $event)"
+        </a-col>
+      </a-row>
+    </SectionCard>
+
+    <SectionCard variant="plain" :title="t('launcherMode')">
+      <a-spin v-if="loadingContext && !rootPath" />
+      <a-alert v-else-if="!rootPath" type="info" show-icon :message="t('rootPathRequired')" />
+      <a-descriptions v-else-if="launchers" bordered size="small" :column="{ xs: 1, sm: 2 }">
+        <a-descriptions-item :label="t('launcherOriginal')">
+          <StatusChip
+            :tone="launchers.original_available ? 'success' : 'neutral'"
+            :label="t(launchers.original_available ? 'available' : 'unavailable')"
           />
-          <FieldInput
-            :label="t('closeGameOnFinish')"
-            :value="config.Game.CloseOnFinish"
-            @change="saveGame('CloseOnFinish', $event)"
+        </a-descriptions-item>
+        <a-descriptions-item :label="t('launcherIntegrated')">
+          <StatusChip
+            :tone="launchers.integrated_available ? 'success' : 'neutral'"
+            :label="t(launchers.integrated_available ? 'available' : 'unavailable')"
           />
-        </fieldset>
-      </fieldset>
-    </section>
-    <section class="card">
-      <h2>{{ t('runConfiguration') }}</h2>
-      <fieldset :disabled="disabled" class="grid">
-        <FieldInput
-          v-for="limit in limits"
-          :key="limit.field"
-          :label="t(limit.label)"
-          :value="config.Run[limit.field]"
-          type="number"
-          :min="limit.min"
-          :max="9999"
-          @change="run(() => save('Run', limit.field, $event))"
-        />
-      </fieldset>
-    </section>
-    <section class="card">
-      <h2>{{ t('launcherMode') }}</h2>
-      <p v-if="!rootPath" class="hint">{{ t('rootPathRequired') }}</p>
-      <dl v-else-if="launchers">
-        <dt>{{ t('launcherOriginal') }}</dt>
-        <dd>{{ t(launchers.original_available ? 'available' : 'unavailable') }}</dd>
-        <dt>{{ t('launcherIntegrated') }}</dt>
-        <dd>{{ t(launchers.integrated_available ? 'available' : 'unavailable') }}</dd>
-      </dl>
-    </section>
+        </a-descriptions-item>
+      </a-descriptions>
+    </SectionCard>
+
     <SlotManager v-if="rootPath" :key="rootPath" />
-  </template>
+  </a-form>
 </template>
