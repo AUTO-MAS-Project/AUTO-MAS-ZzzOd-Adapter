@@ -999,47 +999,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 f"{' '.join(launcher_args)}"
             )
 
-            log_path = self._resolve_log_file_path()
-            log_before = None
-            with suppress(OSError):
-                log_before = log_path.stat()
-            point(self, "start_script")
-            await self.launcher_process_manager.open_process(
-                self.launcher_exe_path,
-                *launcher_args,
-                target_process=ProcessInfo(
-                    name=self.launcher_exe_path.name,
-                    exe=str(self.launcher_exe_path),
-                    cmdline=None,
-                ),
-                elevated=True,
-            )
-
-            await asyncio.sleep(1)
-            point(self, "run")
-            self._last_log_progress = (None, time.monotonic())
-            self.wait_event.clear()
-            offset = None
-            with suppress(OSError):
-                current = log_path.stat()
-                if (
-                    log_before is not None
-                    and (current.st_dev, current.st_ino)
-                    == (log_before.st_dev, log_before.st_ino)
-                    and current.st_size >= log_before.st_size
-                ):
-                    offset = log_before.st_size
-            async with self._capture_log_nodes():
-                await self.log_monitor.start_monitor_file(
-                    self._resolve_log_file_path, self.log_start_time, offset
-                )
-                try:
-                    await self.wait_event.wait()
-                except asyncio.CancelledError:
-                    await self.kill_managed_process()
-                    raise
-                finally:
-                    await self.log_monitor.stop()
+            await self._monitor_attempt(launcher_args)
 
             # 进程退出后按运行记录 diff 判定终态
             log = "".join(self.cur_user_log.content)
@@ -1126,6 +1086,48 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                     f"\n将在稍后重试 ({i + 1}/{run_limit})"
                 )
                 await asyncio.sleep(10)
+
+    async def _monitor_attempt(self, launcher_args: list[str]) -> None:
+        log_path = self._resolve_log_file_path()
+        async with self._capture_log_nodes():
+            log_before = None
+            with suppress(OSError):
+                log_before = log_path.stat()
+            point(self, "start_script")
+            try:
+                await self.launcher_process_manager.open_process(
+                    self.launcher_exe_path,
+                    *launcher_args,
+                    target_process=ProcessInfo(
+                        name=self.launcher_exe_path.name,
+                        exe=str(self.launcher_exe_path),
+                        cmdline=None,
+                    ),
+                    elevated=True,
+                )
+                await asyncio.sleep(1)
+                point(self, "run")
+                self._last_log_progress = (None, time.monotonic())
+                self.wait_event.clear()
+                offset = None
+                with suppress(OSError):
+                    current = log_path.stat()
+                    if (
+                        log_before is not None
+                        and (current.st_dev, current.st_ino)
+                        == (log_before.st_dev, log_before.st_ino)
+                        and current.st_size >= log_before.st_size
+                    ):
+                        offset = log_before.st_size
+                await self.log_monitor.start_monitor_file(
+                    self._resolve_log_file_path, self.log_start_time, offset
+                )
+                await self.wait_event.wait()
+            except asyncio.CancelledError:
+                await self.kill_managed_process()
+                raise
+            finally:
+                await self.log_monitor.stop()
 
     @asynccontextmanager
     async def _capture_log_nodes(self):
