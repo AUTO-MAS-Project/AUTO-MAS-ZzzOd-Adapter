@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 import pytest
 from app.api import plugin_router
-from app.api._config_editors import config_detail_ui
+from app.api._config_editors import config_editor_context
 from app.api.scripts import router as scripts_router
 from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
@@ -140,8 +140,7 @@ async def test_editor_blocks_and_scoped_routes(editor_host, tmp_path, monkeypatc
         "ZzzOd", payload={"Info": {"RootPath": str(installation)}}
     )
     script_id = str(script_uid)
-    _, script_documents = await Config.get_script(script_id)
-    assert config_detail_ui(script, script_documents).blocks == [
+    assert config_editor_context(script).blocks == [
         DeclarativeBlockOut(groups=["Info"]),
         HostBlockOut(name="game_binding"),
         PluginBlockOut(
@@ -153,8 +152,7 @@ async def test_editor_blocks_and_scoped_routes(editor_host, tmp_path, monkeypatc
 
     user_uid, user = await Config.add_user(script_id)
     user_id = str(user_uid)
-    _, user_documents = await Config.get_user(script_id, user_id)
-    ui = config_detail_ui(user, user_documents)
+    ui = config_editor_context(user)
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
         HostBlockOut(name="native_session"),
