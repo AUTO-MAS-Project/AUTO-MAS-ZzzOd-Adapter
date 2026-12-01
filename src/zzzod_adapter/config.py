@@ -30,6 +30,7 @@ from auto_mas_core import (
     PluginBlock,
     ScriptEntry,
     UserEntry,
+    ui_visibility,
 )
 from auto_mas_core.host.config import (
     ConfigCollection,
@@ -70,10 +71,13 @@ class ZzzOdUserConfig(UserEntry):
     痕迹）。原生（native）来源不使用字段配置，直接以 zzz-od 原生配置运行。
     """
 
-    ui_native_session = "config"
+    @ui_visibility("action.edit_native")
+    def _edit_native_visibility(self) -> UiVisibility:
+        return self.native_config_visibility()
+
     ui_blocks = (
         HostBlock("config_restore"),
-        HostBlock("native_session"),
+        DeclarativeBlock(("action",)),
         DeclarativeBlock(("Info",)),
         PluginBlock("user", fallback_groups=("Game", "OneDragon")),
         DeclarativeBlock(("Notify",)),
