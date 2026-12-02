@@ -1,4 +1,4 @@
-"""验证绝区零一条龙编辑块、原生前端产物挂载和 wheel 分发。"""
+"""验证绝区零一条龙整页面板挂载、独立子页与 wheel 分发。"""
 
 import tomllib
 from pathlib import Path
@@ -13,7 +13,6 @@ from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
 from app.core.i18n import I18nManager
 from app.models.config import PluginRecord, PluginRegistryCollection
-from app.models.schema import DeclarativeBlockOut, HostBlockOut, PluginBlockOut
 from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
@@ -28,7 +27,12 @@ from zzzod_adapter.config import ZzzOdConfig
 PACKAGE = Path(zzzod_adapter.__file__).resolve().parent
 SOURCE = Path(__file__).resolve().parents[1]
 NAME = PACKAGE.name
-PAGES = {"script", "user"}
+PAGES = {"script", "user", "slot-manage"}
+BINDINGS = [
+    ("script", "ZzzOd", "script"),
+    ("user", "ZzzOd", "user"),
+    ("extra", "ZzzOd", "slot-manage"),
+]
 LOCALES = ("zh-CN", "en-US", "ja-JP")
 
 
@@ -54,12 +58,14 @@ async def editor_host(monkeypatch):
 
     gate = CallGate()
     monkeypatch.setitem(Plugin._calls, record.uid, gate)
-    frontend = MountedFrontend.load(
-        PACKAGE, NAME, "ZzzOd", None, gate, block_pages=PAGES
-    )
+    frontend = MountedFrontend.load(PACKAGE, NAME, "ZzzOd", None, gate)
     assert frontend is not None
     assert frontend.diagnostics == []
-    assert frontend.block_pages == PAGES
+    assert frontend.block_pages == frozenset()
+    assert [
+        (binding.surface, binding.scriptType, binding.page)
+        for binding in frontend.bindings
+    ] == BINDINGS
 
     app = FastAPI()
     app.include_router(plugin_router)
@@ -96,7 +102,7 @@ async def test_built_panels_served_for_native_mount(editor_host, page):
         assert css_resp.headers["X-Content-Type-Options"] == "nosniff"
 
 
-async def test_editor_blocks_and_scoped_routes(editor_host, tmp_path, monkeypatch):
+async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypatch):
     app, frontend = editor_host
     monkeypatch.chdir(tmp_path)
     installation = tmp_path.with_name(f"{tmp_path.name}-installation")
@@ -106,31 +112,25 @@ async def test_editor_blocks_and_scoped_routes(editor_host, tmp_path, monkeypatc
         "ZzzOd", payload={"Info": {"RootPath": str(installation)}}
     )
     script_id = str(script_uid)
-    assert config_editor_context(script).blocks == [
-        DeclarativeBlockOut(groups=["Info"]),
-        HostBlockOut(name="game_binding"),
-        PluginBlockOut(
-            pageId="script",
-            fallbackGroups=["Game", "Run"],
-            mount=frontend.surface_mount(name=NAME, page="script"),
-        ),
-    ]
+    script_editor = config_editor_context(script)
+    assert script_editor.blocks is None
+    assert script_editor.frontendSurfaces == {
+        "script": frontend.surface_mount(name=NAME, page="script")
+    }
+    assert script_editor.extraPages == {
+        "slot-manage": frontend.surface_mount(name=NAME, page="slot-manage")
+    }
 
     user_uid, user = await Config.add_user(script_id)
     user_id = str(user_uid)
     ui = config_editor_context(user)
-    assert ui.blocks == [
-        HostBlockOut(name="config_restore"),
-        HostBlockOut(name="native_session"),
-        DeclarativeBlockOut(groups=["Info"]),
-        PluginBlockOut(
-            pageId="user",
-            fallbackGroups=["Game", "OneDragon"],
-            mount=frontend.surface_mount(name=NAME, page="user"),
-        ),
-        DeclarativeBlockOut(groups=["Notify"]),
-        HostBlockOut(name="webhooks"),
-    ]
+    assert ui.blocks is None
+    assert ui.frontendSurfaces == {
+        "user": frontend.surface_mount(name=NAME, page="user")
+    }
+    assert ui.extraPages == {
+        "slot-manage": frontend.surface_mount(name=NAME, page="slot-manage")
+    }
     assert [(pool.key, pool.kind) for pool in ui.backupTargets] == [
         ("mas", "user"),
         ("onedragon", "script"),
@@ -252,6 +252,8 @@ def test_wheel_contains_ui_and_locales(tmp_path, monkeypatch):
                     "script.css",
                     "user.js",
                     "user.css",
+                    "slot-manage.js",
+                    "slot-manage.css",
                 )
             ),
             *(f"{NAME}/i18n/{locale}.json" for locale in LOCALES),
