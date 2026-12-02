@@ -16,14 +16,15 @@
 #   You should have received a copy of the GNU Affero General Public License
 #   along with AUTO-MAS. If not, see <https://www.gnu.org/licenses/>.
 
-"""绝区零一条龙自动代理 worker。节点详情预留插件 LogFlow 接入。"""
+"""绝区零一条龙自动代理 worker。"""
 
 import asyncio
 import json
-import re
+import os
 import time
 import uuid
-from contextlib import ExitStack, suppress
+from contextlib import AsyncExitStack, ExitStack, suppress
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -41,9 +42,10 @@ from auto_mas_core.host.models_schema import (
     HistoryWrite,
     WSTaskNoticeData,
 )
-from auto_mas_core.host.models_task import LogRecord, TaskUserItem
+from auto_mas_core.host.models_task import LogRecord, SessionSummary, TaskUserItem
 from auto_mas_core.host.services import execute_script_task, script_install
 from auto_mas_core.host.task_client import ClientProcess, client_executable_path
+from auto_mas_core.host.task_process_context import has_process_window
 from auto_mas_core.host.task_proxy_helpers import (
     CONFIG_BASE_INDEPENDENT,
     CONFIG_BASE_NATIVE,
@@ -56,19 +58,15 @@ from auto_mas_core.host.task_proxy_helpers import (
 from auto_mas_core.host.utils import (
     BASE_SOURCE_LABELS,
     UTC4,
-    LogMonitor,
     ProcessInfo,
     ProcessManager,
     get_logger,
-    is_process_running,
     process,
     wait_process_window_ready,
 )
 from auto_mas_core.host.utils_common_process_runner import create_subprocess
 from auto_mas_core.host.utils_common_process_session import desktop_process_target
-from auto_mas_core.host.utils_windows_desktop_session_process_runner import (
-    run_desktop_action,
-)
+from auto_mas_core.log_flow import LogAnalysis, LogMonitor, analyze_logs
 
 from .config import ZzzOdUserConfig
 from .launchers import (
@@ -76,6 +74,16 @@ from .launchers import (
     _other_launcher_label,
     find_launcher_exe,
     resolve_launcher,
+)
+from .log_nodes import (
+    DECLARATION,
+    INSTANCE_PATTERN,
+    LOG_TIME_END,
+    LOG_TIME_FORMAT,
+    LOG_TIME_START,
+    SKIPPED_PATTERN,
+    TERMINAL_PATTERN,
+    ZzzOdNodes,
 )
 from .slots import collect_used_slot_idxs, ensure_user_slot, recycle_unbound_slots
 from .tools import (
@@ -132,9 +140,6 @@ _ZZZOD_LAUNCH_STARTED_MARKERS = (
 _ZZZOD_REL_LOG = Path(".log") / "log.txt"
 
 # 日志行格式：[HH:mm:ss.SSS] [file.py NN] [LEVEL]: message
-_ZZZOD_LOG_TIME_START = 1
-_ZZZOD_LOG_TIME_END = 13
-_ZZZOD_LOG_TIME_FORMAT = "%H:%M:%S.%f"
 
 # ── 内置失败关键词（zzz-od 原生日志，不向用户暴露配置）──────────────
 #   「未找到有效的实例」—— --instance 无效后 ApplicationLauncher 直接退出；
@@ -210,13 +215,13 @@ def _failed_apps(
     results: dict[tuple[int | None, str], bool] = {}
     current_slot = None
     for line in log.splitlines():
-        segment = re.search(r"开始加载实例配置 (\d+)", line)
+        segment = INSTANCE_PATTERN.search(line)
         if segment is not None:
             current_slot = int(segment.group(1))
         if slot_idx is not None and current_slot != slot_idx:
             continue
-        terminal = re.search(r"指令\[ (.+?) \] 执行(成功|失败)", line)
-        skipped = re.search(r"应用已完成 (.+?)\s*$", line)
+        terminal = TERMINAL_PATTERN.search(line.rstrip())
+        skipped = SKIPPED_PATTERN.search(line.rstrip())
         if terminal is not None:
             name = terminal.group(1)
             is_failed = terminal.group(2) == "失败"
@@ -362,6 +367,44 @@ def _judge_all_skipped(log: str, diffs: list) -> bool:
     return not diffs and _ZZZOD_ONE_DRAGON_SUCCESS in log
 
 
+@dataclass(frozen=True)
+class _LogTarget:
+    run: TaskUserItem
+    entry: ZzzOdUserConfig
+    slots: dict[int, str]
+
+
+@dataclass(frozen=True)
+class _LogCursor:
+    identity: tuple[int, int]
+    offset: int
+    tail: bytes
+
+    @classmethod
+    def capture(cls, path: Path) -> "_LogCursor | None":
+        try:
+            with path.open("rb") as file:
+                stat = os.fstat(file.fileno())
+                identity = (stat.st_ino, getattr(stat, "st_birthtime_ns", stat.st_dev))
+                file.seek(max(0, stat.st_size - 128))
+                return cls(identity, stat.st_size, file.read(min(128, stat.st_size)))
+        except OSError:
+            return None
+
+    def offset_for(self, path: Path) -> int | None:
+        try:
+            with path.open("rb") as file:
+                stat = os.fstat(file.fileno())
+                identity = (stat.st_ino, getattr(stat, "st_birthtime_ns", stat.st_dev))
+                if identity == self.identity and stat.st_size >= self.offset:
+                    file.seek(self.offset - len(self.tail))
+                    if file.read(len(self.tail)) == self.tail:
+                        return self.offset
+        except OSError:
+            pass
+        return None
+
+
 class ZzzOdAutoProxyWorker(AutoProxyWorker):
     """ZZZ-OD 自动代理：逐账号按三态来源拉起启动器 CLI 一条龙并监控"""
 
@@ -425,6 +468,10 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         self.run_complete = False
         # app_id → 中文名（用于结果与推送日志展示）
         self._app_name_book: dict[str, str] = {}
+        self._log_nodes: ZzzOdNodes | None = None
+        self._log_summary: SessionSummary | None = None
+        self._log_targets: dict[uuid.UUID, _LogTarget] = {}
+        self._stop_launcher_for_logs = False
         # 本轮应用级失败名单（_judge_final 写入；重试前判「重试无意义」用）
         self._failed_app_ids: list[str] = []
         # 插件失败保留原生结果；整轮已走完时不单独触发单账号整轮重跑。
@@ -794,8 +841,8 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         self.launcher_exe_path = find_launcher_exe(self.script_root_path)
         self.script_log_path = self.script_root_path / _ZZZOD_REL_LOG
         self.log_monitor = LogMonitor(
-            (_ZZZOD_LOG_TIME_START, _ZZZOD_LOG_TIME_END),
-            _ZZZOD_LOG_TIME_FORMAT,
+            (LOG_TIME_START, LOG_TIME_END),
+            LOG_TIME_FORMAT,
             self.check_log,
         )
 
@@ -804,6 +851,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
             item["app_id"] for item in catalog if item.get("is_plugin")
         )
         self._app_name_book = {item["app_id"]: item["app_name"] for item in catalog}
+        self._log_nodes = ZzzOdNodes(self._app_name_book.values())
         if not self._app_name_book:
             raise ValueError("未能加载一条龙任务目录，请检查安装文件是否完整")
 
@@ -938,6 +986,8 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
             self.log_start_time = datetime.now().astimezone()
             await self.cur_user_item.add_log_record(self.log_start_time, LogRecord())
             self.cur_user_log = self.cur_user_item.log_record[self.log_start_time]
+            targets = self._attempt_log_targets()
+            self._log_targets.update((target.run.uid, target) for target in targets)
             self._failed_app_ids = []
             await self.script_info.set_log("")
 
@@ -993,30 +1043,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 f"{' '.join(launcher_args)}"
             )
 
-            # LogFlow #2072：每次拉起前捕获 FileInput 起点。成组注入绑定托管，
-            # 单账号绑定当前账号，避免把同一份进程日志重复采集到各槽。
-            point(self, "start_script")
-            await self.launcher_process_manager.open_process(
-                self.launcher_exe_path,
-                *launcher_args,
-                target_process=ProcessInfo(
-                    name=self.launcher_exe_path.name,
-                    exe=str(self.launcher_exe_path),
-                    cmdline=None,
-                ),
-                elevated=True,
-            )
-
-            await asyncio.sleep(1)
-            point(self, "run")
-            self._last_log_progress = (None, time.monotonic())
-            self.wait_event.clear()
-            await self.log_monitor.start_monitor_file(
-                self._resolve_log_file_path, self.log_start_time
-            )
-
-            await self.wait_event.wait()
-            await self.log_monitor.stop()
+            await self._monitor_attempt(launcher_args, targets)
 
             # 进程退出后按运行记录 diff 判定终态
             log = "".join(self.cur_user_log.content)
@@ -1103,6 +1130,171 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                     f"\n将在稍后重试 ({i + 1}/{run_limit})"
                 )
                 await asyncio.sleep(10)
+
+    def _attempt_log_targets(self) -> tuple[_LogTarget, ...]:
+        """启动前固定本轮所用的实例和账号。"""
+        if self._slot_users:
+            return tuple(
+                _LogTarget(run, entry, {slot: ""})
+                for slot, (run, entry) in self._slot_users.items()
+            )
+        slots = {
+            int(item["idx"]): str(item.get("name") or f"实例 {item['idx']}")
+            for item in self._direct_run_targets(self.script_root_path)
+        }
+        return (_LogTarget(self.cur_user_item, self.cur_user_config, slots),)
+
+    async def _monitor_attempt(
+        self, launcher_args: list[str], targets: tuple[_LogTarget, ...]
+    ) -> None:
+        monitor = self.log_monitor
+        wait_event = self.wait_event
+        launcher = self.launcher_process_manager
+        path = self.launcher_exe_path
+        log_nodes = self._log_nodes
+        assert monitor is not None and wait_event is not None and log_nodes is not None
+        assert launcher is not None and path is not None
+        started_at = self.log_start_time
+        slots = frozenset(slot for target in targets for slot in target.slots)
+        source_started = False
+        finished = asyncio.Event()
+        publishing: asyncio.Task[None] | None = None
+        capture = AsyncExitStack()
+        analysis = None
+        try:
+            analysis = await capture.enter_async_context(
+                analyze_logs(DECLARATION, monitor=monitor, prepare_report=False)
+            )
+        except Exception as error:
+            logger.opt(exception=True).warning(f"启动一条龙节点采集失败：{error}")
+
+        try:
+            point(self, "start_script")
+            self._stop_launcher_for_logs = False
+            log_path = self._resolve_log_file_path()
+            cursor = _LogCursor.capture(log_path)
+            await launcher.open_process(
+                path,
+                *launcher_args,
+                target_process=ProcessInfo(name=path.name, exe=str(path), cmdline=None),
+                elevated=True,
+            )
+            await asyncio.sleep(1)
+            point(self, "run")
+            self._last_log_progress = (None, time.monotonic())
+            wait_event.clear()
+            # 保留原文件的字节起点，避免跨日或回拨时把旧终态认成本轮结果。
+            # 文件换代或旧边界已被覆写时，让监视器从新文件头读取。
+            await monitor.start_monitor_file(
+                self._resolve_log_file_path,
+                started_at,
+                cursor.offset_for(log_path) if cursor is not None else None,
+            )
+            source_started = True
+            if analysis is not None:
+                publishing = asyncio.create_task(
+                    self._publish_live_nodes(
+                        analysis, log_nodes, targets, slots, started_at, finished
+                    )
+                )
+            await wait_event.wait()
+            if self._stop_launcher_for_logs:
+                await self.kill_managed_process()
+        except asyncio.CancelledError:
+            await self.kill_managed_process()
+            raise
+        finally:
+            source_drained = False
+            try:
+                await monitor.stop()
+                source_drained = source_started
+            finally:
+                finished.set()
+                try:
+                    if publishing is not None:
+                        await publishing
+                finally:
+                    # 等待实时发布时也可能被停止，采集会话仍需关闭并保留尾部。
+                    summary = await self._close_log_capture(
+                        capture, analysis, source_drained
+                    )
+                    try:
+                        log_nodes.record_attempt(
+                            summary.nodes, slots, started_at=started_at
+                        )
+                    except Exception as error:
+                        logger.opt(exception=True).warning(
+                            f"归并一条龙节点失败：{error}"
+                        )
+                        summary = replace(summary, reason="worker_error")
+                    if self._log_summary is None or self._log_summary.complete:
+                        self._log_summary = summary
+
+    async def _publish_live_nodes(
+        self,
+        analysis: LogAnalysis,
+        log_nodes: ZzzOdNodes,
+        targets: tuple[_LogTarget, ...],
+        slots: frozenset[int],
+        started_at: datetime,
+        finished: asyncio.Event,
+    ) -> None:
+        """按批次发布当前尝试的账号视图，收尾时再合并到最终结果。"""
+        published = -1
+        try:
+            while not finished.is_set():
+                observation = analysis.observation
+                if len(observation) != published:
+                    published = len(observation)
+                    preview = log_nodes.preview_attempt(
+                        observation.snapshot(), slots, started_at=started_at
+                    )
+                    for target in targets:
+                        await target.run.publish_log_analysis(
+                            nodes=preview.for_account(target.slots), close_reason=None
+                        )
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(finished.wait(), timeout=0.25)
+        except Exception as error:
+            logger.opt(exception=True).warning(f"发布一条龙实时节点失败：{error}")
+
+    async def _close_log_capture(
+        self,
+        capture: AsyncExitStack,
+        analysis: LogAnalysis | None,
+        source_drained: bool,
+    ) -> SessionSummary:
+        try:
+            await capture.aclose()
+        except Exception as error:
+            logger.opt(exception=True).warning(f"结束一条龙节点采集失败：{error}")
+            return SessionSummary(
+                reason="worker_error",
+                nodes=analysis.observation.snapshot() if analysis is not None else (),
+            )
+        summary = analysis.result if analysis is not None else None
+        if summary is None:
+            return SessionSummary(reason="worker_error", nodes=())
+        if not source_drained and summary.complete:
+            return replace(
+                summary, reason="worker_error", detail="未完成日志监视和末次读取"
+            )
+        return summary
+
+    async def _publish_log_nodes(self) -> None:
+        log_nodes = self._log_nodes
+        if log_nodes is None:
+            return
+        summary = self._log_summary or SessionSummary(reason="worker_error", nodes=())
+        report = self.expander.log_report
+        for target in self._log_targets.values():
+            try:
+                result = replace(summary, nodes=log_nodes.for_account(target.slots))
+                await target.run.record_log_analysis(result)
+                if report is not None:
+                    report.record(target.run, target.entry.Notify.PushLogMode, result)
+            except Exception as error:
+                logger.opt(exception=True).warning(f"提交一条龙节点详情失败：{error}")
 
     def _app_display_name(self, app_id: str) -> str:
         """app_id 的中文展示名；目录未收录时回退 app_id。"""
@@ -1275,7 +1467,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         fatal = None if runtime_failed else _match_fatal(log)
         all_ok = True
 
-        for slot, (user_item, cfg) in self._slot_users.items():
+        for slot, (user_item, _) in self._slot_users.items():
             self._history_users[user_item.user_id] = user_item
             before = self._slot_records_before.get(slot, {})
             after = _judge_after(
@@ -1327,10 +1519,6 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
             await record.set_state(status=record_status)
             if record is not self.cur_user_log:
                 await record.set_state(content=list(self.cur_user_log.content))
-            # 每轮同步最终状态，成功计数在整个补跑期间每个账号只增加一次。
-            await self._persist_multi_user_result(
-                cfg, ok, slot in self._multi_succeeded
-            )
             if ok:
                 self._multi_succeeded.add(slot)
 
@@ -1374,21 +1562,12 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         await cfg.commit()
 
     async def _persist_multi_user_result(
-        self, cfg: ZzzOdUserConfig, ok: bool, succeeded_before: bool
+        self, cfg: ZzzOdUserConfig, user: TaskUserItem, *, count_success: bool
     ) -> None:
-        """多实例切换：逐账号写回代理数据（对齐 _persist_user_run_result 语义）。
-
-        每轮同步成败状态，首次成功才累计次数，避免其他账号失败导致的重跑
-        重复计次；后续失败仍需如实落盘。
-        """
-
-        if ok:
-            if succeeded_before:
-                cfg.Data.LastProxyStatus = "成功"
-                await cfg.commit()
-            else:
-                await self._apply_proxy_success(cfg)
-        else:
+        """恢复结束后，按账号只计一次有效成功并保存最终异常。"""
+        if count_success:
+            await self._apply_proxy_success(cfg)
+        if user.status == "异常":
             cfg.Data.LastProxyStatus = "失败"
             await cfg.commit()
 
@@ -1397,7 +1576,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
 
         await push_dispatch_log(self.script_info, line)
 
-    async def _restore_injection(self) -> None:
+    async def _restore_injection(self) -> set[uuid.UUID]:
         """恢复注入现场（注入模式接管过时生效；幂等，恢复一次后置空）。
 
         先还原合成视图（原生注册表回来，含原生 instance_run），再逐槽恢复
@@ -1407,7 +1586,12 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         计划次数等周期进度）都是恢复前取快照、恢复后原样写回。
         """
 
-        restore_instance_view(self.script_root_path)
+        view_error = ""
+        try:
+            restore_instance_view(self.script_root_path)
+        except OSError as error:
+            view_error = f"原生实例列表: {error}"
+            logger.opt(exception=True).warning(f"恢复一条龙实例列表失败：{error}")
         slots, self._injected_slots = self._injected_slots, []
         slot_owner_items = {
             slot: user_item for slot, (user_item, _) in self._slot_users.items()
@@ -1416,9 +1600,6 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         self._slot_records_before = {}
         self._slot_record_files = {}
         self._multi_uids = set()
-        self._multi_succeeded = set()
-        if not slots:
-            return
         failed: list[tuple[int, str]] = []
         for slot, backup_dir in slots:
             if backup_dir is None or not backup_dir.is_dir():
@@ -1453,13 +1634,29 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                     f"恢复 ZZZ-OD 槽 {slot} 注入现场失败: {e}"
                 )
                 failed.append((slot, str(e)))
-        if failed:
+        affected: dict[uuid.UUID, tuple[TaskUserItem, list[str]]] = {}
+        if view_error:
+            owners = (
+                slot_owner_items.values() if slot_owner_items else (self.cur_user_item,)
+            )
+            affected = {user.uid: (user, [view_error]) for user in owners}
+        for slot, reason in failed:
+            user = slot_owner_items.get(slot) or self.cur_user_item
+            affected.setdefault(user.uid, (user, []))[1].append(f"槽 {slot}: {reason}")
+        if affected:
             self.run_complete = False
             # 配置未完整恢复时保留现场，不能因实际运行账号已完成就自动关机。
             self._shutdown_after_success = False
-            # 失败槽里留着 MAS 注入内容：只标该槽对应的用户，不牵连已恢复成功的槽
-            for slot, _ in failed:
-                user_item = slot_owner_items.get(slot) or self.cur_user_item
+            # 单槽失败只影响其账号，实例列表失败影响本轮用到的所有账号。
+            for user_item, reasons in affected.values():
+                status = "恢复一条龙配置失败: " + "；".join(reasons)
+                records = user_item.iter_history_logs()
+                if records:
+                    await records[-1][1].set_state(status=status)
+                else:
+                    await user_item.add_log_record(
+                        datetime.now().astimezone(), LogRecord(status=status)
+                    )
                 await user_item.set_state(status="异常")
             await Publisher.send(
                 id=self.task_info.task_id,
@@ -1468,10 +1665,14 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                     level="error",
                     message=(
                         "恢复 ZZZ-OD 注入现场失败，原生配置可能残留 MAS 内容: "
-                        + "；".join(f"槽 {slot}: {reason}" for slot, reason in failed)
+                        + "；".join(
+                            ([view_error] if view_error else [])
+                            + [f"槽 {slot}: {reason}" for slot, reason in failed]
+                        )
                     ),
                 ),
             )
+        return set(affected)
 
     async def check_log(self, log_content: list[str], latest_time: datetime) -> None:
         """按内置日志监控运行；致命错误与超时立即终止，进程退出触发统一终判。"""
@@ -1479,6 +1680,8 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         log = "".join(log_content)
         await self.cur_user_log.set_state(content=log_content)
         await self.script_info.set_log(log)
+        if self._stop_launcher_for_logs:
+            return
 
         log_status = "ZZZ-OD 正常运行中"
         user_item_status: str | None = None
@@ -1515,6 +1718,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
 
         logger.debug(f"ZZZ-OD 日志分析结果: {self.cur_user_log.status}")
         if need_stop:
+            self._stop_launcher_for_logs = user_item_status == "异常"
             logger.info(f"ZZZ-OD 任务结果: {self.cur_user_log.status}, 日志锁已释放")
             self.wait_event.set()
 
@@ -1550,11 +1754,19 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         if self.log_monitor is not None:
             with suppress(Exception):
                 await self.log_monitor.stop()
-        # LogFlow #2072：正常轮次与取消收尾均先交接监控尾部，再关闭采集会话。
         await self.kill_managed_process(kill_game=self._mas_should_close_game())
-        await self._restore_injection()
+        await self._publish_log_nodes()
+        group_slots = tuple(self._slot_users.items()) if self._multi_ran else ()
+        restore_failed = await self._restore_injection()
 
         # 写入历史记录（对齐 General/SRC/MaaEnd/Okww/BetterGI 行为）
+        for slot, (user, cfg) in group_slots:
+            await self._persist_multi_user_result(
+                cfg,
+                user,
+                count_success=slot in self._multi_succeeded
+                and user.uid not in restore_failed,
+            )
         await self._persist_user_run_result()
 
         history_records = []
@@ -1771,15 +1983,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         if not isinstance(self.game_process_manager, ProcessManager):
             return
         await self._push_dispatch_log(f"正在检查游戏进程 ({_ZZZ_GAME_PROCESS})...")
-        desktop = desktop_process_target.get()
-        if desktop is None:
-            game_running = is_process_running(_ZZZ_GAME_PROCESS)
-        else:
-            code, _, _ = await run_desktop_action(
-                desktop, "has_process_window", {"name": _ZZZ_GAME_PROCESS, "exe": None}
-            )
-            game_running = code == 0
-        if game_running:
+        if await has_process_window(_ZZZ_GAME_PROCESS):
             logger.info("检测到游戏本体进程已在运行，跳过由 MAS 重复启动游戏")
             await self._push_dispatch_log("检测到游戏已在运行，跳过启动")
             await self._note_launch_arguments_skipped()
