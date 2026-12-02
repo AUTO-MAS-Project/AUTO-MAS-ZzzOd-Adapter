@@ -1210,20 +1210,25 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 source_drained = source_started
             finally:
                 finished.set()
-                if publishing is not None:
-                    await publishing
-                summary = await self._close_log_capture(
-                    capture, analysis, source_drained
-                )
                 try:
-                    log_nodes.record_attempt(
-                        summary.nodes, slots, started_at=started_at
+                    if publishing is not None:
+                        await publishing
+                finally:
+                    # 等待实时发布时也可能被停止，采集会话仍需关闭并保留尾部。
+                    summary = await self._close_log_capture(
+                        capture, analysis, source_drained
                     )
-                except Exception as error:
-                    logger.opt(exception=True).warning(f"归并一条龙节点失败：{error}")
-                    summary = replace(summary, reason="worker_error")
-                if self._log_summary is None or self._log_summary.complete:
-                    self._log_summary = summary
+                    try:
+                        log_nodes.record_attempt(
+                            summary.nodes, slots, started_at=started_at
+                        )
+                    except Exception as error:
+                        logger.opt(exception=True).warning(
+                            f"归并一条龙节点失败：{error}"
+                        )
+                        summary = replace(summary, reason="worker_error")
+                    if self._log_summary is None or self._log_summary.complete:
+                        self._log_summary = summary
 
     async def _publish_live_nodes(
         self,

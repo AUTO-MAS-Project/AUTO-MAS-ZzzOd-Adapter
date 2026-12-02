@@ -32,6 +32,7 @@ from zzzod_adapter.tools import instance_dir, write_app_group
         (True, False, True, True, "injected-shutdown", None),
         (True, False, False, True, "native-shutdown", None),
         (False, True, False, False, False, "early-cancel"),
+        (False, True, False, False, False, "cancel-during-log-publish"),
         (False, False, False, False, False, "capture-failed"),
         (False, False, False, False, False, "restore-failed"),
         (True, False, False, False, False, "group-restore-failed"),
@@ -147,6 +148,9 @@ async def test_worker_persists_result_or_restores_on_cancel(
         begin_user_history_capture=Mock(), save_user_history=AsyncMock()
     )
     ready = asyncio.Event()
+    publishing = asyncio.Event()
+    monitor_stopped = asyncio.Event()
+    capture_closed = asyncio.Event()
     running = True
     launched_slots = []
 
@@ -201,7 +205,7 @@ async def test_worker_persists_result_or_restores_on_cancel(
         log_callback = callback
         log_monitor = SimpleNamespace(
             start_monitor_file=monitor,
-            stop=AsyncMock(),
+            stop=AsyncMock(side_effect=monitor_stopped.set),
             on_raw_line=None,
             on_raw_incomplete=None,
         )
@@ -251,6 +255,25 @@ async def test_worker_persists_result_or_restores_on_cancel(
     report = AsyncMock()
     monkeypatch.setattr("app.core.Notify.push_proxy_result", report)
 
+    if fault == "cancel-during-log-publish":
+        publish = TaskUserItem.publish_log_analysis
+        analyze = auto_proxy.analyze_logs
+
+        async def block_live_publish(user, *, nodes, close_reason):
+            if close_reason is None and nodes:
+                publishing.set()
+                await asyncio.Future()
+            await publish(user, nodes=nodes, close_reason=close_reason)
+
+        @asynccontextmanager
+        async def observe_capture(*args, **kwargs):
+            async with analyze(*args, **kwargs) as analysis:
+                yield analysis
+            capture_closed.set()
+
+        monkeypatch.setattr(TaskUserItem, "publish_log_analysis", block_live_publish)
+        monkeypatch.setattr(auto_proxy, "analyze_logs", observe_capture)
+
     if fault == "capture-failed":
 
         @asynccontextmanager
@@ -288,7 +311,12 @@ async def test_worker_persists_result_or_restores_on_cancel(
     expander.start()
     try:
         await asyncio.wait_for(ready.wait(), timeout=5)
-        if cancel and fault != "early-cancel":
+        if fault == "cancel-during-log-publish":
+            await asyncio.wait_for(publishing.wait(), timeout=5)
+            running = False
+            await log_callback(["completed\n"], auto_proxy.datetime.now().astimezone())
+            await asyncio.wait_for(monitor_stopped.wait(), timeout=5)
+        elif cancel and fault != "early-cancel":
             async with asyncio.timeout(5):
                 while not all(user.log_analysis.nodes for user in users):
                     await asyncio.sleep(0.01)
@@ -299,6 +327,8 @@ async def test_worker_persists_result_or_restores_on_cancel(
         await expander.stop()
 
     assert expander.error is None
+    if fault == "cancel-during-log-publish":
+        assert capture_closed.is_set()
     report.assert_awaited_once()
     result = report.await_args.kwargs["report"]
     excluded_second = fault in ("missing-credentials", "no-tasks")
