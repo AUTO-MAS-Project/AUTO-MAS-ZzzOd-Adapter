@@ -5,10 +5,10 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from auto_mas_core import TaskMode, UserExpander
-from auto_mas_core.host.core import Notify
 from auto_mas_core.host.models_notification_report import TaskResultReport
-from auto_mas_core.host.models_task import TaskUserItem
+from auto_mas_core.host.models_task import SessionSummary, TaskUserItem
 from auto_mas_core.host.utils import get_logger
+from auto_mas_core.log_flow import LogFlowTaskReport
 
 from .auto_proxy import ZzzOdAutoProxyWorker
 from .config import ZzzOdConfig, ZzzOdUserConfig
@@ -20,21 +20,40 @@ logger = get_logger("ZZZ-OD 调度器")
 class ZzzOdExpander(UserExpander[ZzzOdConfig]):
     """单账号由宿主逐个派发，注入多实例由一轮 worker 共同执行。"""
 
+    log_report: LogFlowTaskReport | None = None
+
     async def prepare(self) -> None:
         self._started_at = datetime.now()
         self._shutdowns: list[Callable[[], Awaitable[None]]] = []
+        self.log_report = (
+            LogFlowTaskReport(self.script_info)
+            if self.task_info.mode == TaskMode.AUTO_PROXY
+            else None
+        )
 
     async def finish(self) -> None:
-        if self.task_info.mode != TaskMode.AUTO_PROXY:
+        log_report = self.log_report
+        if log_report is None:
             return
         users = tuple(self.script_info.users.values())
         now = datetime.now()
         name = self.script_info.info.name
         result = self.script_info.info.result
         try:
-            # LogFlow #2072：所有账号会话结束后，此处用托管的 LogFlowTaskReport
-            # 提交同一份汇总，保留 Notify 对过滤及去重的所有权。
-            await Notify.push_proxy_result(
+            for user in users:
+                if (
+                    user.status not in ("异常", "已取消")
+                    or user.log_analysis.close_reason is not None
+                ):
+                    continue
+                entry = self.resolve_user(user)
+                summary = SessionSummary(
+                    reason="worker_error", nodes=(), detail="未能开始节点采集"
+                )
+                await user.record_log_analysis(summary)
+                if isinstance(entry, ZzzOdUserConfig):
+                    log_report.record(user, entry.Notify.PushLogMode, summary)
+            await log_report.send(
                 title=f"{now:%m-%d} | {name}的自动代理任务报告",
                 report=TaskResultReport.from_message(
                     {
@@ -44,12 +63,11 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
                         "end_time": f"{now:%Y-%m-%d %H:%M:%S}",
                         "completed_count": sum(user.status == "完成" for user in users),
                         "uncompleted_count": sum(
-                            user.status in ("异常", "等待") for user in users
+                            user.status in ("异常", "等待", "已取消") for user in users
                         ),
                         "result": result,
                     }
                 ),
-                task_info=self.task_info,
             )
         except Exception as error:
             logger.opt(exception=True).warning(f"推送代理结果失败：{error}")

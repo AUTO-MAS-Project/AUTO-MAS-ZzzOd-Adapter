@@ -27,23 +27,22 @@
 - 托管和账号配置接管，支持共享配置、独立配置及原生直控。
 - 自动代理支持单实例和多实例调度。同一设备可成组运行，不同设备依次执行。保留普通代理结果汇总和账号统计。
 - 支持启动器选择、任务目录、原生配置与只看会话，以及原生实例管理、槽位管理、备份和恢复。
-- 通过配套宿主提供专项 HTTP API 和 MCP 工具，继续使用 MAS 现有的托管与账号编辑页面。
+- 声明插件自己的托管与账号编辑块、图标和问题包规则，并提供专项 HTTP API 和 MCP 工具。
+- 通过 LogFlow 按实际账号发布运行中及最终的应用节点。每个托管汇总一次，各账号沿用自己的通知详情模式。
+- 支持在拥有管理员权限的桌面分身中运行自动代理。
 
 ## 源码联调
 
-将本仓库的 `refactor/zzzod-plugin-migration` 分支检出到配套 AUTO-MAS 源码工作区的 `plugins/zzzod_adapter`。建议使用独立测试配置。接管存量配置前备份 `config/` 和 `data/data.db`。
+将待验证的插件源码放在配套 AUTO-MAS 源码工作区的 `plugins/zzzod_adapter`，在插件中心启用。建议使用独立测试配置。接管存量配置前备份 `config/` 和 `data/data.db`。
 
-在宿主的 `refactor/zzzod-plugin-migration` 分支上，启动开发环境前设置 `$env:AUTO_MAS_ZZZOD_ADAPTER = '1'`，由宿主启用插件并交接托管。关闭开关时，插件仅提供任务目录和启动器选择。若存量托管已经交接，回退前先停止 MAS 并恢复切换前的配置和数据库，再清除开关。
+宿主切换已合入 [AUTO-MAS #2177](https://github.com/AUTO-MAS-Project/AUTO-MAS/pull/2177)。需要回退到内置专项版本时，先停止 MAS，再恢复同一时点的备份配置和数据库。
 
-宿主的 `refactor/zzzod-plugin-cutover` 是移除内置后端的本地验证分支，现有托管可触发插件安装或启用。该分支使用 `0.1.1` 或更新的候选包，可识别并升级早期的 `0.1.0` 预览包。
+候选包声明 `auto-mas-core>5.10.0b1,<6`，由宿主安装预检校验。源码联调使用含 [LogFlow #2072](https://github.com/AUTO-MAS-Project/AUTO-MAS/pull/2072) 的 MAS 宿主。发布前以实际含 LogFlow SDK 的配套版本确认依赖下限。
 
-正式标签 `v5.9.0-beta.1` 缺少完整接管需要的 `task_client` 和 `task_process_context`。联调须使用包含这两个 SDK 接口的配套宿主。
+## 上线验收
 
-## 待接入与发布
-
-- **LogFlow 节点详情** · 已预留日志采集、收尾和托管报告接入位。待 [AUTO-MAS #2072](https://github.com/AUTO-MAS-Project/AUTO-MAS/pull/2072) 合入后接入，并核对详情和通知。
-- **专项页面与桌面 IPC** · 当前由配套 MAS 宿主提供。待通用插件前端与桌面扩展点可用后迁出。
-- **公开发行** · 确认配套宿主版本及 `auto-mas-core` 依赖下限，完成市场安装、重启、存量接管及 Runtime 远端升级验收。插件发布并完成验收后，MAS 主仓再单独清理内置后端。
+- **节点查看** · 运行中和运行结束后均可用宿主的调度查询接口选择账号读取 LogFlow 节点。公版节点页面由宿主后续接入。
+- **公开发行** · 使用同批候选宿主和 wheel 检查市场安装、重启、存量接管及 Runtime 远端升级。
 
 ## 本地构建
 
