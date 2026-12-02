@@ -1,0 +1,105 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { NoData } from '@auto-mas/ui'
+import { usePanel } from '../../shared/bridge'
+import type { NativeAccountField } from '../../shared/types'
+
+const props = defineProps<{
+  fields: NativeAccountField[]
+  values: Record<string, string>
+  loading: boolean
+  saving: boolean
+  selected: number | null
+  disabled?: boolean
+}>()
+const emit = defineEmits<{
+  'update:value': [key: string, value: string]
+  save: []
+}>()
+const { t, pickExe } = usePanel()
+
+const isRequired = (key: string) => {
+  if (props.values.game_region === 'cn_b') return key === 'bilibili_account_name'
+  return key === 'account' || key === 'password'
+}
+
+const canSave = computed(() => props.selected !== null && !props.loading && !props.disabled)
+
+async function chooseGamePath() {
+  const path = await pickExe()
+  if (path) emit('update:value', 'game_path', path)
+}
+
+function update(key: string, value: unknown) {
+  emit('update:value', key, value == null ? '' : String(value))
+}
+</script>
+
+<template>
+  <a-spin :spinning="loading">
+    <template v-if="selected !== null">
+      <a-row :gutter="24">
+        <a-col v-for="field in fields" :key="field.key" :xs="24" :md="12">
+          <a-form-item>
+            <template #label>
+              <span class="zzzod-form-label">
+                <span v-if="isRequired(field.key)" class="zzzod-required-mark" aria-hidden="true">
+                  *
+                </span>
+                {{ field.title }}
+              </span>
+            </template>
+
+            <a-input-group v-if="field.key === 'game_path'" compact class="zzzod-path-group">
+              <a-input
+                :value="values[field.key] ?? ''"
+                size="large"
+                :placeholder="t('gamePathPlaceholder')"
+                readonly
+                :disabled="disabled"
+              />
+              <a-button size="large" class="zzzod-path-btn" :disabled="disabled" @click="chooseGamePath">
+                {{ t('browse') }}
+              </a-button>
+            </a-input-group>
+
+            <a-input-password
+              v-else-if="field.key === 'password'"
+              :value="values[field.key] ?? ''"
+              size="large"
+              :placeholder="t('passwordPlaceholder')"
+              :disabled="disabled"
+              @update:value="(value: unknown) => update(field.key, value)"
+            />
+
+            <a-select
+              v-else-if="field.options.length"
+              :value="values[field.key] ?? undefined"
+              :options="field.options"
+              size="large"
+              style="width: 100%"
+              :disabled="disabled"
+              @change="(value: unknown) => update(field.key, value)"
+            />
+
+            <a-input
+              v-else
+              :value="values[field.key] ?? ''"
+              size="large"
+              :disabled="disabled"
+              @update:value="(value: unknown) => update(field.key, value)"
+            />
+          </a-form-item>
+        </a-col>
+      </a-row>
+
+      <div class="zzzod-native-save-row">
+        <a-button type="primary" size="large" :loading="saving" :disabled="!canSave" @click="emit('save')">
+          {{ t('save') }}
+        </a-button>
+      </div>
+    </template>
+
+    <NoData v-else :description="t('directPickInstanceFirst')" />
+  </a-spin>
+</template>

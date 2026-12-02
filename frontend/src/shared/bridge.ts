@@ -1,56 +1,16 @@
-import { computed, inject, provide, ref, type ComputedRef, type InjectionKey } from 'vue'
-import locale from '../../src/zzzod_adapter/i18n/zh-CN.json'
+import { computed, inject, provide, ref, type InjectionKey } from 'vue'
+import type {
+  PluginPanelConfig,
+  PluginPanelContext,
+  PluginPanelRequestResult,
+  PluginPanelValue,
+} from '@auto-mas/host'
 
-export type Value = string | number | boolean | null
+export type Value = PluginPanelValue
 export type Option = { label: string; value: string }
-export type Config = Record<string, Record<string, Value>>
-export type Target = {
-  kind: 'script' | 'setup' | 'user' | 'plan' | 'settings' | 'notification' | 'tools'
-  scriptId: string | null
-  userId: string | null
-  planId: string | null
-  configUid: string
-}
-export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'
-export type Change = { group: string; field: string; value: Value }
-export type Reply<T> = {
-  ok: boolean
-  status: number
-  data: T & { code?: number; message?: string; detail?: string }
-}
+export type Config = PluginPanelConfig
+export type HostPluginPanelContext = PluginPanelContext
 
-export interface HostPluginPanelContext {
-  readonly target: Target
-  readonly surface: Target['kind']
-  readonly locale: ComputedRef<string>
-  readonly locked: ComputedRef<boolean>
-  readonly busy: ComputedRef<boolean>
-  readonly values: ComputedRef<Config>
-  readonly fieldErrors: ComputedRef<Record<string, string>>
-  readonly configRevision: ComputedRef<number>
-  t: (key: string, params?: Record<string, unknown>) => string
-  request: (method: string, path: string, body?: unknown) => Promise<Reply<unknown>>
-  saveConfig: (
-    changes: Change[],
-    phase?: 'draft' | 'commit'
-  ) => Promise<{ ok: boolean; code?: string; message?: string }>
-  pickPath: (options: {
-    mode: 'file' | 'folder'
-    title?: string
-    defaultPath?: string
-    filters?: Array<{ name: string; extensions: string[] }>
-  }) => Promise<{ cancelled?: boolean; path?: string | null; ok?: boolean; code?: string }>
-  confirm: (options: {
-    title?: string
-    message: string
-    danger?: boolean
-  }) => Promise<{ confirmed: boolean }>
-  notify: (severity: 'info' | 'success' | 'warning' | 'error', message: string) => void
-  onConfigReloaded: (listener: (revision: number) => void) => () => void
-}
-
-const namespace = 'plugins.zzzod_adapter.'
-const fallback: Record<string, string> = locale
 const panelKey: InjectionKey<ReturnType<typeof createPanel>> = Symbol()
 
 function createPanel(host: HostPluginPanelContext) {
@@ -67,10 +27,7 @@ function createPanel(host: HostPluginPanelContext) {
     void localeCode.value
     const full = 'panel.' + key
     const translated = host.t(full, Object.keys(params).length ? params : undefined)
-    if (translated && translated !== full) return translated
-    return (fallback[namespace + full] ?? key).replace(/\{(\w+)\}/g, (token, name: string) =>
-      String(params[name] ?? token)
-    )
+    return translated && translated !== full ? translated : key
   }
 
   function report(cause: unknown) {
@@ -79,8 +36,8 @@ function createPanel(host: HostPluginPanelContext) {
     host.notify('error', message)
   }
 
-  async function request<T>(method: Method, path: string, body?: object): Promise<T> {
-    const result = (await host.request(method, path, body)) as Reply<T>
+  async function request<T>(method: string, path: string, body?: object): Promise<T> {
+    const result = (await host.request(method, path, body)) as PluginPanelRequestResult<T>
     if (!result.ok || (result.data?.code !== undefined && result.data.code !== 200)) {
       const message = result.data?.message || result.data?.detail
       throw new Error(typeof message === 'string' ? message : `HTTP ${result.status}`)
@@ -111,6 +68,11 @@ function createPanel(host: HostPluginPanelContext) {
       'GET',
       userId ? `/editor/user/${scriptId}/${userId}` : `/editor/script/${scriptId}`
     )
+  }
+
+  // 子页可能从账号页打开（此时 target 是 user），但脚本级数据仍按 scriptId 读取。
+  function scriptContext<T>() {
+    return request<T>('GET', `/editor/script/${host.target.scriptId!}`)
   }
 
   async function run(operation: () => Promise<void>) {
@@ -147,12 +109,38 @@ function createPanel(host: HostPluginPanelContext) {
     return result.path ?? undefined
   }
 
+  async function pickFolder() {
+    const result = await host.pickPath({ mode: 'folder' })
+    if (result.code) throw new Error(t('pickerUnavailable'))
+    return result.path ?? undefined
+  }
+
   async function confirm(message: string, danger = false) {
     return (await host.confirm({ message, danger })).confirmed
   }
 
   function notify(severity: 'info' | 'success' | 'warning' | 'error', message: string) {
     host.notify(severity, message)
+  }
+
+  function openPage(pageId: string) {
+    host.openPage?.(pageId)
+  }
+
+  function back() {
+    host.back?.()
+  }
+
+  function openRestoreModal() {
+    host.openRestoreModal?.()
+  }
+
+  function startNativeSession() {
+    return host.startNativeSession?.()
+  }
+
+  function onConfigReloaded(listener: (revision: number) => void) {
+    return host.onConfigReloaded(listener)
   }
 
   return {
@@ -168,16 +156,21 @@ function createPanel(host: HostPluginPanelContext) {
     get,
     post,
     context,
+    scriptContext,
     run,
     save,
     fieldError,
     pickExe,
+    pickFolder,
     confirm,
     notify,
+    openPage,
+    back,
+    openRestoreModal,
+    startNativeSession,
+    onConfigReloaded,
   }
 }
-
-export type Panel = ReturnType<typeof createPanel>
 
 export function providePanel(host: HostPluginPanelContext) {
   const panel = createPanel(host)

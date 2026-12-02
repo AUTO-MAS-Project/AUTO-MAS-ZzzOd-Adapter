@@ -24,14 +24,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from uuid import UUID
 
-from auto_mas_core import (
-    DeclarativeBlock,
-    DesktopSessionRunFields,
-    HostBlock,
-    PluginBlock,
-    ScriptEntry,
-    UserEntry,
-)
+from auto_mas_core import DesktopSessionRunFields, ScriptEntry, UserEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -72,14 +65,6 @@ class ZzzOdUserConfig(UserEntry):
     """
 
     ui_native_session = "config"
-    ui_blocks = (
-        HostBlock("config_restore"),
-        HostBlock("native_session"),
-        DeclarativeBlock(("Info",)),
-        PluginBlock("user", fallback_groups=("Game", "OneDragon")),
-        DeclarativeBlock(("Notify",)),
-        HostBlock("webhooks"),
-    )
 
     class DataFields(AccountRunFields, AccountRunStatusFields):
         LauncherLastGood: Annotated[
@@ -391,12 +376,6 @@ ZzzOdUserConfig.connect(
 
 class ZzzOdConfig(ScriptEntry):
     "绝区零一条龙配置（zzz-od 线）"
-
-    ui_blocks = (
-        DeclarativeBlock(("Info",)),
-        HostBlock("game_binding"),
-        PluginBlock("script", fallback_groups=("Game", "Run")),
-    )
 
     class GameFields(ConfigGroup):
         AccountSwitch: Annotated[
