@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ImportOutlined, QuestionCircleOutlined } from '@ant-design/icons-vue'
+import { BasicInfoBlock, ConfigSourceBlock, NotifyBlock, ScriptHooksBlock } from '@auto-mas/blocks'
 import { FieldLabelWithHint, NoData, SectionCard } from '@auto-mas/ui'
-import { usePanel, type Option, type Value } from '../../shared/bridge'
+import { usePanel, type HostPluginPanelContext, type Option, type Value } from '../../shared/bridge'
 import type {
   CatalogItem,
   Instance,
@@ -17,6 +18,8 @@ import NativeAccountSection from './NativeAccountSection.vue'
 import TaskBoard from './TaskBoard.vue'
 import TeamSettings from './TeamSettings.vue'
 import UserGame from './UserGame.vue'
+
+defineProps<{ panel: HostPluginPanelContext }>()
 
 const {
   config,
@@ -50,8 +53,35 @@ const reloadHint = ref(false)
 const importRevision = ref(0)
 const launchArgsOpen = ref<string[]>([])
 
-const nativeMode = computed(() => editor.value?.base === 'native')
+const nativeMode = computed(
+  () => String(config.value.Info?.Base ?? editor.value?.base ?? 'independent') === 'native'
+)
 const hasRoot = computed(() => Boolean(editor.value?.rootPath))
+const configModeOptions = computed(() => [
+  {
+    value: 'shared',
+    title: t('configModeShared'),
+    description: t('configModeSharedDesc'),
+    icon: 'database',
+    disabled: true,
+    disabledReason: t('scriptModeDisabled'),
+  },
+  {
+    value: 'independent',
+    title: t('configModeIndependent'),
+    description: t('configModeIndependentDesc'),
+    icon: 'database',
+  },
+  {
+    value: 'native',
+    title: t('configModeNative'),
+    description: t('configModeNativeDesc'),
+    icon: 'setting',
+  },
+])
+const configModeAlert = computed(() =>
+  nativeMode.value ? t('configSourceDirectAlert') : t('configSourceUserAlert')
+)
 const instanceOptions = computed<Option[]>(() =>
   instances.value.map(item => ({
     label: `${String(item.idx).padStart(2, '0')} - ${item.name}`,
@@ -73,6 +103,11 @@ const afterDoneOptions = computed(() => [
 const instanceRunOptions = computed(() => [
   { value: '仅运行当前', label: t('instanceRunCurrent') },
   { value: '全部实例', label: t('instanceRunAll') },
+])
+const pushLogModeOptions = computed(() => [
+  { value: '关闭', label: t('pushLogModeOff') },
+  { value: '逐条', label: t('pushLogModeEach') },
+  { value: '汇总', label: t('pushLogModeSummary') },
 ])
 const launchersUsable = computed(() => ({
   smart: Boolean(launchers.value?.original_available || launchers.value?.integrated_available),
@@ -160,6 +195,29 @@ watch(launchArgumentOn, on => {
   launchArgsOpen.value = on ? ['launch-args'] : []
 })
 
+// 配置源切换（独立 <-> 原生）即时生效，无需重新打开页面。
+watch(
+  () => String(config.value.Info?.Base ?? ''),
+  (base, previous) => {
+    if (!hasRoot.value) return
+    if (base === 'native' && previous !== 'native') {
+      if (native.value) return
+      void run(async () => {
+        if (!instances.value.length) await loadInstances()
+        const selected =
+          instances.value.find(item => item.active)?.idx ?? instances.value[0]?.idx
+        if (selected === undefined) {
+          applyNative(undefined)
+          return
+        }
+        await loadNative(selected)
+      })
+      return
+    }
+    if (base !== 'native' && previous === 'native') applyNative(undefined)
+  }
+)
+
 function selectLaunchArgsPanel(key: string | number | Array<string | number>) {
   launchArgsOpen.value = (Array.isArray(key) ? key : [key]).map(item => String(item))
 }
@@ -175,6 +233,17 @@ function applyNative(data: NativeConfig | undefined) {
     if (field.value !== null) values[field.key] = field.value
   }
   nativeAccount.value = values
+}
+
+async function loadInstances() {
+  const [instanceData, launcherData, catalogData] = await Promise.all([
+    get<{ data: Instance[] }>('instances'),
+    get<Launchers>('launchers'),
+    get<{ data: CatalogItem[] }>('catalog'),
+  ])
+  instances.value = instanceData.data
+  launchers.value = launcherData
+  catalog.value = catalogData.data
 }
 
 async function loadNative(instanceIdx: number) {
@@ -199,14 +268,7 @@ async function refresh() {
       reloadHint.value = false
       return
     }
-    const [instanceData, launcherData, catalogData] = await Promise.all([
-      get<{ data: Instance[] }>('instances'),
-      get<Launchers>('launchers'),
-      get<{ data: CatalogItem[] }>('catalog'),
-    ])
-    instances.value = instanceData.data
-    launchers.value = launcherData
-    catalog.value = catalogData.data
+    await loadInstances()
     if (status.base !== 'native' || !instances.value.length) {
       applyNative(undefined)
     } else {
@@ -342,6 +404,10 @@ function saveAfterDone(next: unknown) {
   void run(() => save('OneDragon', 'AfterDone', value))
 }
 
+function savePushLogMode(next: unknown) {
+  void run(() => save('Notify', 'PushLogMode', String(next ?? '')))
+}
+
 function saveInstanceRunMode(next: unknown) {
   const value = String(next ?? '')
   void run(async () => {
@@ -392,13 +458,22 @@ onConfigReloaded(() => {
 </script>
 
 <template>
-  <a-form layout="vertical" class="zzzod-panel">
+  <div class="zzzod-page">
     <a-alert v-if="error" type="error" show-icon closable :message="error" @close="error = ''" />
 
     <a-alert v-if="!hasRoot && !loading" type="info" show-icon :message="t('rootPathRequired')" />
 
-    <template v-if="hasRoot">
-      <SectionCard variant="plain" :title="t('configSource')">
+    <BasicInfoBlock :panel="panel">
+      <ConfigSourceBlock
+        :panel="panel"
+        embedded
+        :show-actions="false"
+        :show-quick-config="false"
+        :options="configModeOptions"
+        :alert-message="configModeAlert"
+      />
+
+      <template v-if="hasRoot">
         <a-row :gutter="24">
           <a-col v-if="nativeMode" :xs="24" :md="12">
             <a-form-item>
@@ -534,9 +609,30 @@ onConfigReloaded(() => {
               />
             </a-form-item>
           </a-col>
+          <a-col :xs="24" :md="12">
+            <a-form-item>
+              <template #label>
+                <FieldLabelWithHint
+                  :text="t('pushLogMode')"
+                  :hint="t('pushLogModeHint')"
+                  variant="form"
+                />
+              </template>
+              <a-select
+                :value="String(config.Notify?.PushLogMode ?? '汇总')"
+                :options="pushLogModeOptions"
+                size="large"
+                style="width: 100%"
+                :disabled="disabled"
+                @change="savePushLogMode"
+              />
+            </a-form-item>
+          </a-col>
         </a-row>
-      </SectionCard>
+      </template>
+    </BasicInfoBlock>
 
+    <a-form v-if="hasRoot" layout="vertical" class="zzzod-panel">
       <SectionCard variant="plain" :title="t('launchArgsTitle')">
         <template #actions>
           <a-tooltip :title="t('launchArgsSwitchHint')">
@@ -609,8 +705,11 @@ onConfigReloaded(() => {
           :disabled="loading || disabled || (nativeMode && !native)"
         />
       </SectionCard>
-    </template>
+    </a-form>
 
     <a-spin v-else-if="loading" />
-  </a-form>
+
+    <ScriptHooksBlock :panel="panel" />
+    <NotifyBlock :panel="panel" />
+  </div>
 </template>
