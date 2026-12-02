@@ -1,0 +1,48 @@
+/* 分区标题行：任务看板与槽位页共用（对齐 v5.10.0-beta.1 的 section-header 结构） */
+.zzzod-board-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
+.zzzod-board-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zzzod-board-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ant-color-text-heading);
+}
+
+.zzzod-board-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.zzzod-help-icon {
+  color: var(--ant-color-text-tertiary);
+  cursor: help;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .zzzod-board-header {
+    align-items: flex-start;
+  }
+}

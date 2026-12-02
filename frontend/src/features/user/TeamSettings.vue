@@ -1,20 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ReloadOutlined, SaveOutlined } from '@ant-design/icons-vue'
 import { SectionCard } from '@auto-mas/ui'
-import { usePanel, type Option } from './bridge'
+import { usePanel, type Option } from '../../shared/bridge'
 import FieldInput from './FieldInput.vue'
+import type { TeamConfig } from '../../shared/types'
 
-type Team = { idx: number; name: string; autoBattle: string; agents: string[] }
-type TeamConfig = { teams: Team[]; autoBattle: Option[]; agentOptions: Option[] }
-
-const props = defineProps<{ instanceIdx?: number }>()
-const { disabled, working, t, get, post, run, notify, revision } = usePanel()
+const props = defineProps<{ instanceIdx?: number; disabled?: boolean }>()
+const { disabled: panelDisabled, working, t, get, post, run, notify, revision } = usePanel()
 const collapsed = ref(true)
 const data = ref<TeamConfig>()
 const baseline = ref('')
-const dirty = computed(() => Boolean(data.value && JSON.stringify(data.value.teams) !== baseline.value))
-const agents = computed(() => [
+const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
+const dirty = computed(
+  () => Boolean(data.value && JSON.stringify(data.value.teams) !== baseline.value)
+)
+const agents = computed<Option[]>(() => [
   { value: 'unknown', label: t('teamAgentEmpty') },
   ...(data.value?.agentOptions ?? []).filter(item => item.value !== 'unknown'),
 ])
@@ -33,16 +34,28 @@ watch(collapsed, isCollapsed => {
 })
 
 watch(revision, () => {
-  // Host reloads may follow a restore or a native editor session.
-  if (!dirty.value) {
+  if (dirty.value) return
+  data.value = undefined
+  if (!collapsed.value) void run(reload)
+})
+
+watch(
+  () => props.instanceIdx,
+  () => {
     data.value = undefined
+    baseline.value = ''
     if (!collapsed.value) void run(reload)
   }
+)
+
+onMounted(() => {
+  if (!collapsed.value) void run(reload)
 })
 
 function save() {
   void run(async () => {
-    const teams = data.value!.teams.map(team => ({
+    if (!data.value) return
+    const teams = data.value.teams.map(team => ({
       name: team.name,
       autoBattle: team.autoBattle,
       agent_id_list: team.agents,
@@ -63,14 +76,14 @@ function save() {
     class="zzzod-sub-section"
   >
     <div class="zzzod-toolbar">
-      <a-button size="small" :disabled="working" :loading="working" @click="run(reload)">
+      <a-button size="small" :loading="working" :disabled="isDisabled" @click="run(reload)">
         <template #icon><ReloadOutlined /></template>
         {{ t('slotsRefresh') }}
       </a-button>
       <a-button
         type="primary"
         size="small"
-        :disabled="disabled || !dirty"
+        :disabled="isDisabled || !dirty"
         :loading="working"
         @click="save"
       >
@@ -86,6 +99,7 @@ function save() {
             <FieldInput
               :label="`${team.idx + 1} · ${t('teamName')}`"
               :value="team.name"
+              :disabled="isDisabled"
               @change="team.name = String($event)"
             />
           </a-col>
@@ -94,6 +108,7 @@ function save() {
               :label="t('teamBattleConfig')"
               :value="team.autoBattle"
               :options="data.autoBattle"
+              :disabled="isDisabled"
               @change="team.autoBattle = String($event)"
             />
           </a-col>
@@ -104,6 +119,7 @@ function save() {
               :label="t('teamAgent', { count: index + 1 })"
               :value="agent"
               :options="agents"
+              :disabled="isDisabled"
               @change="team.agents[index] = String($event)"
             />
           </a-col>
