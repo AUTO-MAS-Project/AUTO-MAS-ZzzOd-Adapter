@@ -20,6 +20,7 @@
   "plugins.zzzod_adapter.config.Game.ScreenSize.label": "Window Size",
   "plugins.zzzod_adapter.config.Game.WaitTime.label": "Startup wait",
   "plugins.zzzod_adapter.config.Game.label": "Game configuration",
+  "plugins.zzzod_adapter.config.Info.Tag.label": "Account tags",
   "plugins.zzzod_adapter.config.Info.Base.options.independent": "Independent configuration",
   "plugins.zzzod_adapter.config.Info.LauncherMode.label": "OneDragon launcher",
   "plugins.zzzod_adapter.config.Info.LauncherMode.options.原始": "Original",
