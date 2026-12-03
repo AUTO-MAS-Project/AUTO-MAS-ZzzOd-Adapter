@@ -209,7 +209,9 @@ class ZzzOdCatalogItemOut(BaseModel):
         default=False,
         description="是否提供跳转一条龙主界面配置（复杂配置引导进原生 GUI）",
     )
-    priority: int = Field(..., description="原生排序权重（小者在前）")
+    priority: Optional[int] = Field(
+        default=None, description="原生排序权重（小者在前，None 置底）"
+    )
 
 
 class ZzzOdCatalogOut(OutBase):
@@ -376,6 +378,32 @@ class ZzzOdNativeLaunchArgs(BaseModel):
     )
 
 
+class ZzzOdNativeLaunchArgsPatch(BaseModel):
+    """直控保存用游戏启动参数（支持单字段增量提交，缺省字段不写回）。"""
+
+    launch_argument: Optional[bool] = Field(
+        default=None, description="启动参数总开关（关闭时一条龙启动游戏不带任何参数）"
+    )
+    screen_size: Optional[Literal["1920x1080", "2560x1440", "3840x2160"]] = Field(
+        default=None, description="窗口尺寸"
+    )
+    full_screen: Optional[Literal["0", "1"]] = Field(
+        default=None, description="全屏模式：0=窗口化 1=全屏"
+    )
+    popup_window: Optional[bool] = Field(
+        default=None, description="无边框窗口（-popupwindow）"
+    )
+    dx12: Optional[bool] = Field(
+        default=None, description="DX12 启动（写回时把 -use-d3d12 合并进高级参数）"
+    )
+    monitor: Optional[Literal["1", "2", "3", "4"]] = Field(
+        default=None, description="显示器序号"
+    )
+    launch_argument_advance: Optional[str] = Field(
+        default=None, description="高级参数（原样透传给一条龙拼接，上游不解析）"
+    )
+
+
 class ZzzOdNativeTaskOut(BaseModel):
     """原生来源任务编排条目（原生 app_list 与目录合并后的可选项）。"""
 
@@ -390,7 +418,9 @@ class ZzzOdNativeTaskOut(BaseModel):
         default=False,
         description="是否提供跳转一条龙主界面配置（复杂配置引导进原生 GUI）",
     )
-    priority: int = Field(..., description="原生排序权重（小者在前）")
+    priority: Optional[int] = Field(
+        default=None, description="原生排序权重（小者在前，None 置底）"
+    )
 
 
 class ZzzOdNativeConfigOut(OutBase):
@@ -434,7 +464,19 @@ class ZzzOdNativeConfigIn(BaseModel):
     )
     tasks: Optional[List[ZzzOdNativeTaskIn]] = Field(
         default=None,
-        description="任务编排（顺序即执行顺序；缺省不写回）",
+        description="整表替换任务编排（顺序即执行顺序；缺省不写回，与 taskOrder/taskToggle 互斥）",
+    )
+    taskOrder: Optional[List[str]] = Field(
+        default=None,
+        description="显式排序任务 ID 顺序（保留磁盘最新开关状态与隐藏历史项；与 tasks/taskToggle 互斥）",
+    )
+    expectedTaskOrder: Optional[List[str]] = Field(
+        default=None,
+        description="排序前客户端看到的可见任务 ID 顺序（冲突时返回 409 并附带最新原生配置）",
+    )
+    taskToggle: Optional[ZzzOdNativeTaskIn] = Field(
+        default=None,
+        description="单项任务开关（基于磁盘最新 _group.yml 合并写回，不把其他未落盘新任务写入；与 tasks/taskOrder 互斥）",
     )
     instanceRun: Optional[str] = Field(
         default=None,
@@ -444,8 +486,8 @@ class ZzzOdNativeConfigIn(BaseModel):
         default=None,
         description="游戏结束后操作（无/关闭游戏/关机，白名单校验后写回 one_dragon.yml；缺省不写回）",
     )
-    launchArgs: Optional[ZzzOdNativeLaunchArgs] = Field(
-        default=None, description="游戏启动参数（缺省不写回）"
+    launchArgs: Optional[ZzzOdNativeLaunchArgsPatch] = Field(
+        default=None, description="游戏启动参数（支持单字段增量提交；缺省不写回）"
     )
 
 
@@ -1249,6 +1291,8 @@ async def save_zzzod_native_config_api(
 ) -> ZzzOdNativeConfigOut:
     """白名单过滤后写回所选实例 game_account.yml、_group.yml、instance_run 与 after_done，随后回读最新数据。"""
 
+    from .tools import NativeTaskOrderConflictError
+
     try:
         data = await zzzod_api.save_native_config(
             Config,
@@ -1258,8 +1302,17 @@ async def save_zzzod_native_config_api(
             tasks=[t.model_dump() for t in script.tasks]
             if script.tasks is not None
             else None,
+            task_order=list(script.taskOrder)
+            if script.taskOrder is not None
+            else None,
+            expected_task_order=list(script.expectedTaskOrder)
+            if script.expectedTaskOrder is not None
+            else None,
+            task_toggle=script.taskToggle.model_dump()
+            if script.taskToggle is not None
+            else None,
             instance_run=script.instanceRun,
-            launch_args=script.launchArgs.model_dump()
+            launch_args=script.launchArgs.model_dump(exclude_none=True)
             if script.launchArgs is not None
             else None,
             after_done=script.afterDone,
@@ -1275,6 +1328,22 @@ async def save_zzzod_native_config_api(
             instanceRun=data["instanceRun"],
             afterDone=data["afterDone"],
             launchArgs=ZzzOdNativeLaunchArgs(**data["launchArgs"]),
+        )
+    except NativeTaskOrderConflictError as e:
+        latest = await zzzod_api.get_service(Config).get_native_config(
+            script.scriptId, script.instanceIdx
+        )
+        return ZzzOdNativeConfigOut(
+            code=409,
+            status="error",
+            message=str(e),
+            instanceIdx=latest["instanceIdx"],
+            instanceName=latest["instanceName"],
+            account=[ZzzOdNativeAccountField(**f) for f in latest["account"]],
+            tasks=[ZzzOdNativeTaskOut(**t) for t in latest["tasks"]],
+            instanceRun=latest["instanceRun"],
+            afterDone=latest["afterDone"],
+            launchArgs=ZzzOdNativeLaunchArgs(**latest["launchArgs"]),
         )
     except Exception as e:
         logger.opt(exception=True).warning(

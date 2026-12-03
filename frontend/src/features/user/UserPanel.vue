@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, provide, ref, watch } from 'vue'
+import { computed, onMounted, onScopeDispose, onUnmounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { QuestionCircleOutlined, SettingOutlined } from '@ant-design/icons-vue'
 import { BasicInfoBlock, ConfigSourceBlock, NotifyBlock, ScriptHooksBlock } from '@auto-mas/blocks'
@@ -8,7 +8,7 @@ import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import { translatePanelLabel } from '../../shared/panelLabels'
 import type { Value, Option } from '../../shared/types'
 import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
-import { zzzodRequests } from '../../shared/zzzodRequests'
+import { zzzodRequests, type ZzzOdRequestError } from '../../shared/zzzodRequests'
 import { selectPopupProps } from '../../shared/selectProps'
 import type {
   CatalogItem,
@@ -46,14 +46,23 @@ const scriptRoot = ref('')
 let refreshVersion = 0
 let instancesVersion = 0
 let nativeVersion = 0
+let refreshInFlight = 0
+let nativeLoadInFlight = 0
+let backgroundRefreshing = false
+let pendingBackgroundRefresh = false
 const instances = ref<Instance[]>([])
 const launchers = ref<Launchers>()
 const catalog = ref<CatalogItem[]>([])
 const native = ref<NativeConfig>()
 const nativeAccount = ref<Record<string, string>>({})
+const nativeAccountBaseline = ref<Record<string, string>>({})
+const nativeLaunchAdvanceBaseline = ref('')
+const nativeScopeKey = ref('')
 const loading = ref(true)
 const nativeLoading = ref(false)
 const nativeSaving = ref(false)
+const taskDragging = ref(false)
+const taskSyncToken = ref(0)
 const importIdx = ref<string>()
 const importLoading = ref(false)
 const reloadHint = ref(false)
@@ -160,6 +169,28 @@ const taskScope = computed(() =>
     importRevision.value,
   ])
 )
+type SavedAppEntry = { app_id: string; enabled: boolean }
+
+function parseSavedAppList(): SavedAppEntry[] | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(String(config.value.OneDragon?.AppList || '[]'))
+  } catch (cause) {
+    if (cause instanceof SyntaxError) return null
+    throw cause
+  }
+  if (!Array.isArray(raw) || raw.some(item => typeof item?.app_id !== 'string')) return null
+  const deduped: SavedAppEntry[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const app_id = item.app_id.trim()
+    if (!app_id || seen.has(app_id)) continue
+    seen.add(app_id)
+    deduped.push({ app_id, enabled: Boolean(item.enabled) })
+  }
+  return deduped
+}
+
 const taskList = computed<Task[] | null>(() => {
   if (nativeMode.value) {
     return (native.value?.tasks ?? []).map(task => ({
@@ -170,15 +201,11 @@ const taskList = computed<Task[] | null>(() => {
       jump: task.jump,
     }))
   }
-  let apps: { app_id: string; enabled: boolean }[]
-  try {
-    apps = JSON.parse(String(config.value.OneDragon?.AppList || '[]'))
-  } catch (cause) {
-    if (cause instanceof SyntaxError) return null
-    throw cause
-  }
-  if (!Array.isArray(apps) || apps.some(item => typeof item?.app_id !== 'string')) return null
-  const indexed = new Map(catalog.value.map(item => [item.app_id, item]))
+  const apps = parseSavedAppList()
+  if (apps === null) return null
+  const defaultBook = new Map(
+    catalog.value.filter(item => item.default_group).map(item => [item.app_id, item])
+  )
   const saved = new Set(apps.map(item => item.app_id))
   return [
     ...catalog.value
@@ -190,13 +217,18 @@ const taskList = computed<Task[] | null>(() => {
         configurable: item.configurable,
         jump: item.jump,
       })),
-    ...apps.map(item => ({
-      app_id: item.app_id,
-      app_name: indexed.get(item.app_id)?.app_name ?? item.app_id,
-      enabled: Boolean(item.enabled),
-      configurable: indexed.get(item.app_id)?.configurable,
-      jump: indexed.get(item.app_id)?.jump,
-    })),
+    ...apps
+      .filter(item => defaultBook.has(item.app_id))
+      .map(item => {
+        const meta = defaultBook.get(item.app_id)!
+        return {
+          app_id: item.app_id,
+          app_name: meta.app_name || item.app_id,
+          enabled: item.enabled,
+          configurable: meta.configurable,
+          jump: meta.jump,
+        }
+      }),
   ]
 })
 
@@ -213,20 +245,18 @@ watch(
       if (native.value) return
       void run(async () => {
         if (!instances.value.length) await loadInstances()
-        const selected =
-          instances.value.find(item => item.active)?.idx ?? instances.value[0]?.idx
+        const selected = pickNativeInstance(instances.value)
         if (selected === undefined) {
-          applyNative(undefined)
+          applyNative(undefined, { preserveAccountDraft: false, preserveLaunchDraft: false })
           return
         }
-        await loadNative(selected)
+        await loadNative(selected, { preserveAccountDraft: false, preserveLaunchDraft: false })
       })
       return
     }
     if (base !== 'native' && previous === 'native') {
       nativeVersion++
-      nativeLoading.value = false
-      applyNative(undefined)
+      applyNative(undefined, { preserveAccountDraft: false, preserveLaunchDraft: false })
     }
   }
 )
@@ -239,13 +269,66 @@ function getNative(instanceIdx: number) {
   return get<NativeConfig>('native-config', { instanceIdx })
 }
 
-function applyNative(data: NativeConfig | undefined) {
-  native.value = data
-  const values: Record<string, string> = {}
+function pickNativeInstance(items: Instance[]): number | undefined {
+  return (
+    items.find(item => item.idx === native.value?.instanceIdx)?.idx ??
+    items.find(item => item.active)?.idx ??
+    items[0]?.idx
+  )
+}
+
+type ApplyNativeOptions = {
+  preserveAccountDraft?: boolean
+  preserveLaunchDraft?: boolean
+  rootPath?: string
+}
+
+function applyNative(data: NativeConfig | undefined, options: ApplyNativeOptions = {}) {
+  const {
+    preserveAccountDraft = true,
+    preserveLaunchDraft = true,
+    rootPath = scriptRoot.value,
+  } = options
+  const nextScopeKey = data === undefined ? '' : `${rootPath}#${data.instanceIdx}`
+  const sameScope =
+    data !== undefined && nativeScopeKey.value !== '' && nativeScopeKey.value === nextScopeKey
+  const incoming: Record<string, string> = {}
   for (const field of data?.account ?? []) {
-    if (field.value !== null) values[field.key] = field.value
+    if (field.value !== null) incoming[field.key] = field.value
   }
-  nativeAccount.value = values
+  if (sameScope && preserveAccountDraft) {
+    const merged: Record<string, string> = {}
+    for (const key of Object.keys(incoming)) {
+      const currentVal = nativeAccount.value[key]
+      const baseVal = nativeAccountBaseline.value[key]
+      merged[key] =
+        currentVal !== undefined && currentVal !== baseVal ? currentVal : incoming[key]
+    }
+    nativeAccount.value = merged
+  } else {
+    nativeAccount.value = { ...incoming }
+  }
+  nativeAccountBaseline.value = incoming
+
+  const incomingAdvance = data?.launchArgs?.launch_argument_advance ?? ''
+  const currentAdvance = native.value?.launchArgs?.launch_argument_advance
+  const nextData =
+    sameScope &&
+    preserveLaunchDraft &&
+    data?.launchArgs &&
+    currentAdvance !== undefined &&
+    currentAdvance !== nativeLaunchAdvanceBaseline.value
+      ? {
+          ...data,
+          launchArgs: {
+            ...data.launchArgs,
+            launch_argument_advance: currentAdvance,
+          },
+        }
+      : data
+  nativeLaunchAdvanceBaseline.value = incomingAdvance
+  nativeScopeKey.value = nextScopeKey
+  native.value = nextData
 }
 
 async function loadInstances() {
@@ -255,25 +338,29 @@ async function loadInstances() {
     get<Launchers>('launchers'),
     get<{ data: CatalogItem[] }>('catalog'),
   ])
-  if (version !== instancesVersion) return
+  if (version !== instancesVersion) return false
   instances.value = instanceData.data
   launchers.value = launcherData
   catalog.value = catalogData.data
+  return true
 }
 
-async function loadNative(instanceIdx: number) {
+async function loadNative(instanceIdx: number, options: ApplyNativeOptions = {}) {
   const version = ++nativeVersion
+  nativeLoadInFlight++
   nativeLoading.value = true
   try {
     const data = await getNative(instanceIdx)
-    if (version === nativeVersion) applyNative(data)
+    if (version === nativeVersion) applyNative(data, options)
   } finally {
-    if (version === nativeVersion) nativeLoading.value = false
+    nativeLoadInFlight = Math.max(0, nativeLoadInFlight - 1)
+    nativeLoading.value = nativeLoadInFlight > 0
   }
 }
 
 async function refresh() {
   const version = ++refreshVersion
+  refreshInFlight++
   loading.value = true
   try {
     const { rootPath } = await userInstallation()
@@ -282,31 +369,119 @@ async function refresh() {
     if (!rootPath) {
       instancesVersion++
       nativeVersion++
-      nativeLoading.value = false
       instances.value = []
       catalog.value = []
-      applyNative(undefined)
+      applyNative(undefined, {
+        preserveAccountDraft: false,
+        preserveLaunchDraft: false,
+        rootPath: '',
+      })
       reloadHint.value = false
       return
     }
-    await loadInstances()
-    if (version !== refreshVersion) return
+    const applied = await loadInstances()
+    if (!applied || version !== refreshVersion) return
     if (!nativeMode.value || !instances.value.length) {
-      applyNative(undefined)
+      applyNative(undefined, {
+        preserveAccountDraft: false,
+        preserveLaunchDraft: false,
+        rootPath,
+      })
     } else {
-      const selected = instances.value.find(item => item.active)?.idx ?? instances.value[0].idx
-      await loadNative(selected)
+      const selected = pickNativeInstance(instances.value)
+      if (selected !== undefined) {
+        await loadNative(selected, {
+          preserveAccountDraft: true,
+          preserveLaunchDraft: true,
+          rootPath,
+        })
+      }
     }
     if (version === refreshVersion) reloadHint.value = false
   } catch (cause) {
     if (version === refreshVersion) report(cause)
   } finally {
-    if (version === refreshVersion) loading.value = false
+    refreshInFlight = Math.max(0, refreshInFlight - 1)
+    loading.value = refreshInFlight > 0
   }
 }
 
+const backgroundSyncBlocked = computed(() =>
+  Boolean(
+    loading.value ||
+      nativeLoading.value ||
+      nativeSaving.value ||
+      working.value ||
+      disabled.value ||
+      taskDragging.value ||
+      panel.nativeSessionActive?.value
+  )
+)
+
+async function refreshNativeInBackground() {
+  if (!nativeMode.value || !hasRoot.value) return
+  if (backgroundSyncBlocked.value || backgroundRefreshing) {
+    pendingBackgroundRefresh = true
+    return
+  }
+  backgroundRefreshing = true
+  pendingBackgroundRefresh = false
+  const instVer = ++instancesVersion
+  const natVer = ++nativeVersion
+  const rootPath = scriptRoot.value
+  try {
+    const [instanceData, catalogData] = await Promise.all([
+      get<{ data: Instance[] }>('instances'),
+      get<{ data: CatalogItem[] }>('catalog'),
+    ])
+    if (
+      instVer !== instancesVersion ||
+      natVer !== nativeVersion ||
+      !nativeMode.value ||
+      backgroundSyncBlocked.value
+    ) {
+      if (backgroundSyncBlocked.value) pendingBackgroundRefresh = true
+      return
+    }
+    instances.value = instanceData.data
+    catalog.value = catalogData.data
+    const selected = pickNativeInstance(instanceData.data)
+    if (selected === undefined) {
+      applyNative(undefined, {
+        preserveAccountDraft: false,
+        preserveLaunchDraft: false,
+        rootPath,
+      })
+      return
+    }
+    const data = await getNative(selected)
+    if (natVer !== nativeVersion || !nativeMode.value || backgroundSyncBlocked.value) {
+      if (backgroundSyncBlocked.value) pendingBackgroundRefresh = true
+      return
+    }
+    applyNative(data, {
+      preserveAccountDraft: true,
+      preserveLaunchDraft: true,
+      rootPath,
+    })
+  } catch {
+    // 后台聚焦刷新静默容错，避免打断当前编辑。
+  } finally {
+    backgroundRefreshing = false
+    if (pendingBackgroundRefresh && !backgroundSyncBlocked.value) {
+      void refreshNativeInBackground()
+    }
+  }
+}
+
+function onTaskDragging(active: boolean) {
+  taskDragging.value = active
+}
+
 function selectInstance(next: unknown) {
-  void run(() => loadNative(Number(next)))
+  void run(() =>
+    loadNative(Number(next), { preserveAccountDraft: false, preserveLaunchDraft: false })
+  )
 }
 
 async function updateInstances(items: Instance[], added?: number) {
@@ -317,36 +492,61 @@ async function updateInstances(items: Instance[], added?: number) {
     items.find(item => item.active)?.idx ??
     items[0]?.idx
   if (selected === undefined || selected === native.value?.instanceIdx) return
-  await loadNative(selected)
+  await loadNative(selected, { preserveAccountDraft: false, preserveLaunchDraft: false })
 }
 
 function clearDeletedInstance(idx: number) {
-  if (native.value?.instanceIdx === idx) applyNative(undefined)
+  if (native.value?.instanceIdx === idx) {
+    applyNative(undefined, { preserveAccountDraft: false, preserveLaunchDraft: false })
+  }
 }
 
-function persistNative(patch: object) {
+function isCurrentNativeScope(version: number, rootPath: string, instanceIdx: number) {
+  return (
+    version === nativeVersion &&
+    scriptRoot.value === rootPath &&
+    native.value?.instanceIdx === instanceIdx
+  )
+}
+
+function persistNative(
+  patch: object,
+  options: ApplyNativeOptions = {},
+  onError?: (cause: unknown, isCurrent: boolean) => boolean | void
+) {
   const instanceIdx = native.value?.instanceIdx
   if (instanceIdx === undefined) return Promise.resolve()
-  return post<NativeConfig>('native-config/save', { instanceIdx, ...patch }).then(applyNative)
+  const version = ++nativeVersion
+  const rootPath = scriptRoot.value
+  return post<NativeConfig>('native-config/save', { instanceIdx, ...patch })
+    .then(data => {
+      if (isCurrentNativeScope(version, rootPath, instanceIdx)) {
+        applyNative(data, { ...options, rootPath })
+      }
+    })
+    .catch(cause => {
+      const current = isCurrentNativeScope(version, rootPath, instanceIdx)
+      if (onError?.(cause, current) === true) return
+      throw cause
+    })
 }
 
-function saveNative(patch: object) {
-  void run(() => persistNative(patch))
+function saveNative(patch: object, options: ApplyNativeOptions = {}) {
+  void run(() => persistNative(patch, options))
 }
 
 function saveNativeAccount() {
   void run(async () => {
     nativeSaving.value = true
     try {
-      await persistNative({
-        account: { ...nativeAccount.value },
-        tasks: (native.value?.tasks ?? []).map(task => ({
-          app_id: task.app_id,
-          enabled: task.enabled,
-        })),
-        instanceRun: native.value?.instanceRun,
-        afterDone: native.value?.afterDone,
-      })
+      const changed: Record<string, string> = {}
+      for (const [key, value] of Object.entries(nativeAccount.value)) {
+        if (value !== nativeAccountBaseline.value[key]) changed[key] = value
+      }
+      await persistNative(
+        { account: changed },
+        { preserveAccountDraft: false, preserveLaunchDraft: true }
+      )
       panel.notify('success', t('nativeSaved'))
     } finally {
       nativeSaving.value = false
@@ -355,7 +555,13 @@ function saveNativeAccount() {
 }
 
 function saveNativeLaunchField(key: string, value: string | boolean) {
-  saveNative({ launchArgs: { ...(launchArgs.value ?? {}), [key]: value } })
+  saveNative(
+    { launchArgs: { [key]: value } },
+    {
+      preserveAccountDraft: true,
+      preserveLaunchDraft: key !== 'launch_argument_advance',
+    }
+  )
 }
 
 function mergeNativeTasks(tasks: Task[]) {
@@ -366,26 +572,151 @@ function mergeNativeTasks(tasks: Task[]) {
       app_id: task.app_id,
       app_name: task.app_name,
       enabled: task.enabled,
-      default_group: source?.default_group ?? false,
+      default_group: source?.default_group ?? true,
       configurable: task.configurable ?? source?.configurable,
       jump: task.jump ?? source?.jump,
-      priority: source?.priority ?? 0,
+      priority: source?.priority ?? null,
     }
   })
 }
 
-function saveTasks(tasks: Task[]) {
-  const values = tasks.map(({ app_id, enabled }) => ({ app_id, enabled }))
+function replaceActiveSlots(
+  allApps: SavedAppEntry[],
+  activeIds: Set<string>,
+  ordered: SavedAppEntry[]
+) {
+  const next = allApps.map(item => ({ ...item }))
+  const activeIndices: number[] = []
+  for (let i = 0; i < next.length; i++) {
+    if (activeIds.has(next[i].app_id)) activeIndices.push(i)
+  }
+  for (let i = 0; i < activeIndices.length; i++) {
+    next[activeIndices[i]] = ordered[i]
+  }
+  return next
+}
+
+async function saveIndependentAppList(next: SavedAppEntry[]) {
+  const result = await panel.saveConfig(
+    [{ group: 'OneDragon', field: 'AppList', value: JSON.stringify(next) }],
+    'commit'
+  )
+  if (!result.ok) throw new Error(result.message || t('saveFailed'))
+}
+
+function toggleTask(payload: { app_id: string; enabled: boolean }) {
   if (!nativeMode.value) {
-    void run(async () => {
-      const result = await panel.saveConfig([{ group: 'OneDragon', field: 'AppList', value: JSON.stringify(values) }], 'commit')
-      if (!result.ok) throw new Error(result.message || t('saveFailed'))
-    })
+    const allApps = parseSavedAppList()
+    if (allApps === null) return
+    const existingIndex = allApps.findIndex(item => item.app_id === payload.app_id)
+    if (existingIndex >= 0) {
+      const next = allApps.map((item, idx) =>
+        idx === existingIndex ? { ...item, enabled: payload.enabled } : item
+      )
+      void run(() =>
+        saveIndependentAppList(next).catch(cause => {
+          taskSyncToken.value++
+          throw cause
+        })
+      )
+      return
+    }
+    if (!payload.enabled) return
+    const registeredIds = new Set(
+      catalog.value.filter(item => item.default_group).map(item => item.app_id)
+    )
+    const activeIds = new Set<string>([payload.app_id])
+    for (const item of allApps) {
+      if (registeredIds.has(item.app_id)) activeIds.add(item.app_id)
+    }
+    const targetEntry: SavedAppEntry = { app_id: payload.app_id, enabled: true }
+    const orderedActive = [
+      targetEntry,
+      ...allApps.filter(item => activeIds.has(item.app_id)),
+    ]
+    const next = replaceActiveSlots([...allApps, targetEntry], activeIds, orderedActive)
+    void run(() =>
+      saveIndependentAppList(next).catch(cause => {
+        taskSyncToken.value++
+        throw cause
+      })
+    )
     return
   }
   if (!native.value) return
+  const prevTasks = native.value.tasks
+  native.value = {
+    ...native.value,
+    tasks: prevTasks.map(item =>
+      item.app_id === payload.app_id ? { ...item, enabled: payload.enabled } : item
+    ),
+  }
+  void run(() =>
+    persistNative({ taskToggle: payload }, {}, (_cause, isCurrent) => {
+      if (!isCurrent) return true
+      if (native.value) native.value = { ...native.value, tasks: prevTasks }
+      taskSyncToken.value++
+      pendingBackgroundRefresh = true
+    })
+  )
+}
+
+function reorderTasks(payload: { tasks: Task[]; expectedOrder: string[] }) {
+  const { tasks, expectedOrder } = payload
+  const orderedIds = tasks.map(task => task.app_id)
+  if (!nativeMode.value) {
+    const allApps = parseSavedAppList()
+    if (allApps === null) return
+    const existingMap = new Map(allApps.map(item => [item.app_id, item]))
+    const withNew = [...allApps]
+    const ordered: SavedAppEntry[] = []
+    for (const app_id of orderedIds) {
+      const existing = existingMap.get(app_id)
+      if (existing) {
+        ordered.push({ ...existing })
+      } else {
+        const entry: SavedAppEntry = { app_id, enabled: false }
+        ordered.push(entry)
+        withNew.push({ ...entry })
+      }
+    }
+    const visibleIds = new Set(orderedIds)
+    const next = replaceActiveSlots(withNew, visibleIds, ordered)
+    void run(() =>
+      saveIndependentAppList(next).catch(cause => {
+        taskSyncToken.value++
+        throw cause
+      })
+    )
+    return
+  }
+  if (!native.value) return
+  const prevTasks = native.value.tasks
+  const rootPath = scriptRoot.value
   native.value = { ...native.value, tasks: mergeNativeTasks(tasks) }
-  saveNative({ tasks: values })
+  void run(() =>
+    persistNative(
+      { taskOrder: orderedIds, expectedTaskOrder: expectedOrder },
+      {},
+      (cause, isCurrent) => {
+        if (!isCurrent) return true
+        const err = cause as ZzzOdRequestError<NativeConfig>
+        if (err?.code === 409 && err.data && Array.isArray(err.data.tasks)) {
+          applyNative(err.data, {
+            preserveAccountDraft: true,
+            preserveLaunchDraft: true,
+            rootPath,
+          })
+          taskSyncToken.value++
+          panel.notify('warning', err.message)
+          return true
+        }
+        if (native.value) native.value = { ...native.value, tasks: prevTasks }
+        taskSyncToken.value++
+        pendingBackgroundRefresh = true
+      }
+    )
+  )
 }
 
 function setNativeAccountValue(key: string, value: string) {
@@ -490,6 +821,41 @@ onScopeDispose(
     void refresh()
   })
 )
+
+watch(backgroundSyncBlocked, (blocked, wasBlocked) => {
+  if (wasBlocked && !blocked && pendingBackgroundRefresh) {
+    void refreshNativeInBackground()
+  }
+})
+
+watch(
+  () => Boolean(panel.nativeSessionActive?.value),
+  (active, previous) => {
+    if (previous && !active && nativeMode.value) {
+      void refreshNativeInBackground()
+    }
+  }
+)
+
+function onWindowFocus() {
+  void refreshNativeInBackground()
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    void refreshNativeInBackground()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('focus', onWindowFocus)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('focus', onWindowFocus)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 </script>
 
 <template>
@@ -739,7 +1105,10 @@ onScopeDispose(
           :description="taskDescription"
           :instance-idx="native?.instanceIdx"
           :disabled="loading || disabled"
-          @save="saveTasks"
+          :sync-token="taskSyncToken"
+          @toggle="toggleTask"
+          @reorder="reorderTasks"
+          @dragging="onTaskDragging"
         />
         <a-alert v-else type="error" show-icon :message="t('appListInvalid')" />
         <TeamSettings

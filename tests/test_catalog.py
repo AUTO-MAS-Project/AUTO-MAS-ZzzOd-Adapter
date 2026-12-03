@@ -61,3 +61,64 @@ def test_optional_factory_priority_preserves_plugin_metadata(
     assert [
         (item["app_id"], item["app_name"], item["priority"]) for item in catalog
     ] == [("example", "示例插件", expected)]
+
+
+def test_builtin_and_plugin_priority_ast_and_none_sorting(tmp_path):
+    app_dir = tmp_path / "src/zzz_od/application"
+    app_dir.mkdir(parents=True)
+    # 负数、带类型注解、显式正号、大整数、省略/None 及 UTF-8 BOM 均应与上游排序键一致。
+    (app_dir / "neg_const.py").write_text(
+        'APP_ID = "neg"\nAPP_NAME = "负权重"\nDEFAULT_GROUP = True\nPRIORITY = -10\n',
+        encoding="utf-8-sig",
+    )
+    (app_dir / "ann_const.py").write_text(
+        'APP_ID: str = "ann"\nAPP_NAME: str = "注解负权重"\n'
+        "DEFAULT_GROUP: bool = True\nPRIORITY: int = -5\n",
+        encoding="utf-8",
+    )
+    (app_dir / "huge_const.py").write_text(
+        'APP_ID = "huge"\nAPP_NAME = "超大权重"\nDEFAULT_GROUP = True\nPRIORITY = +10000\n',
+        encoding="utf-8",
+    )
+    (app_dir / "none_a_const.py").write_text(
+        'APP_ID = "none_a"\nAPP_NAME = "无权重A"\nDEFAULT_GROUP = True\n',
+        encoding="utf-8",
+    )
+    (app_dir / "none_b_const.py").write_text(
+        'APP_ID = "none_b"\nAPP_NAME = "无权重B"\nDEFAULT_GROUP = True\nPRIORITY = None\n',
+        encoding="utf-8",
+    )
+    # 非 UTF-8 坏文件、非法布尔 PRIORITY 与冲突声明应单文件跳过，不阻断整体目录。
+    (app_dir / "broken_const.py").write_bytes(b"\xff\xfeinvalid")
+    (app_dir / "bool_prio_const.py").write_text(
+        'APP_ID = "bool_prio"\nAPP_NAME = "布尔权重"\n'
+        "DEFAULT_GROUP = True\nPRIORITY = True\n",
+        encoding="utf-8",
+    )
+    (app_dir / "conflict_const.py").write_text(
+        'APP_ID = "conflict"\nAPP_NAME = "冲突"\n'
+        "DEFAULT_GROUP = True\nINTERNAL_APP = True\n",
+        encoding="utf-8",
+    )
+    plugin = tmp_path / "plugins/plugin_none"
+    plugin.mkdir(parents=True)
+    (plugin / "const.py").write_text(
+        'APP_ID = "plugin_none"\nAPP_NAME = "无权重插件"\nDEFAULT_GROUP = True\n',
+        encoding="utf-8",
+    )
+    (plugin / "factory.py").write_text(
+        "class PluginNone(ApplicationFactory):\n"
+        "    def __init__(self):\n"
+        "        super().__init__()\n",
+        encoding="utf-8",
+    )
+
+    catalog = list_app_catalog(tmp_path)
+    assert [(item["app_id"], item["priority"]) for item in catalog] == [
+        ("neg", -10),
+        ("ann", -5),
+        ("huge", 10000),
+        ("none_a", None),
+        ("none_b", None),
+        ("plugin_none", None),
+    ]

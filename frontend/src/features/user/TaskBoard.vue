@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, computed, ref, watch } from 'vue'
+import { inject, computed, onUnmounted, ref, watch } from 'vue'
 import draggable from 'vuedraggable'
 import {
   ExportOutlined,
@@ -14,8 +14,19 @@ import { operationFeedbackKey } from '../../shared/operationFeedback'
 import TaskSettings from './TaskSettings.vue'
 import type { Task } from '../../shared/types'
 
-const props = defineProps<{ panel: PluginPanelContext; tasks: Task[]; description: string; instanceIdx?: number; disabled?: boolean }>()
-const emit = defineEmits<{ save: [tasks: Task[]] }>()
+const props = defineProps<{
+  panel: PluginPanelContext
+  tasks: Task[]
+  description: string
+  instanceIdx?: number
+  disabled?: boolean
+  syncToken?: number
+}>()
+const emit = defineEmits<{
+  toggle: [payload: { app_id: string; enabled: boolean }]
+  reorder: [payload: { tasks: Task[]; expectedOrder: string[] }]
+  dragging: [active: boolean]
+}>()
 const panel = usePanel(props.panel)
 const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
 const feedback = inject(operationFeedbackKey)
@@ -26,11 +37,23 @@ const panelDisabled = computed(() => panel.locked.value || panel.busy.value || w
 const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
 const editing = ref<string>()
 const draft = ref<Task[]>([])
+const dragging = ref(false)
+let reorderedDuringDrag = false
+let syncMissedDuringDrag = false
+let dragStartOrder: string[] | null = null
+
+function syncDraft(tasks: Task[]) {
+  draft.value = tasks.map(task => ({ ...task }))
+}
 
 watch(
-  () => props.tasks,
-  tasks => {
-    draft.value = tasks.map(task => ({ ...task }))
+  [() => props.tasks, () => props.syncToken],
+  ([tasks]) => {
+    if (dragging.value) {
+      syncMissedDuringDrag = true
+      return
+    }
+    syncDraft(tasks)
   },
   { immediate: true, deep: true }
 )
@@ -41,28 +64,55 @@ const draggableTasks = computed({
   get: () => draft.value,
   set: (next: Task[]) => {
     if (isDisabled.value) return
+    const expectedOrder = dragStartOrder ?? draft.value.map(item => item.app_id)
+    reorderedDuringDrag = true
     draft.value = next
-    emit('save', next)
+    emit('reorder', { tasks: next, expectedOrder })
   },
 })
 
-function commit(next: Task[]) {
-  draft.value = next
-  emit('save', next)
+function onDragStart() {
+  reorderedDuringDrag = false
+  syncMissedDuringDrag = false
+  dragStartOrder = draft.value.map(item => item.app_id)
+  dragging.value = true
+  emit('dragging', true)
 }
+
+function onDragEnd() {
+  dragging.value = false
+  emit('dragging', false)
+  if (!reorderedDuringDrag || syncMissedDuringDrag) {
+    syncDraft(props.tasks)
+  }
+  reorderedDuringDrag = false
+  syncMissedDuringDrag = false
+  dragStartOrder = null
+}
+
+onUnmounted(() => {
+  if (dragging.value) {
+    dragging.value = false
+    dragStartOrder = null
+    emit('dragging', false)
+  }
+})
 
 function toggle(task: Task) {
   if (isDisabled.value) return
-  commit(
-    draft.value.map(item =>
-      item.app_id === task.app_id ? { ...item, enabled: !item.enabled } : item
-    )
+  const nextEnabled = !task.enabled
+  draft.value = draft.value.map(item =>
+    item.app_id === task.app_id ? { ...item, enabled: nextEnabled } : item
   )
+  emit('toggle', { app_id: task.app_id, enabled: nextEnabled })
 }
 
 function sortEnabledFirst() {
   if (isDisabled.value) return
-  commit([...draft.value].sort((left, right) => Number(right.enabled) - Number(left.enabled)))
+  const expectedOrder = draft.value.map(item => item.app_id)
+  const next = [...draft.value].sort((left, right) => Number(right.enabled) - Number(left.enabled))
+  draft.value = next
+  emit('reorder', { tasks: next, expectedOrder })
 }
 
 function openRestore() {
@@ -113,6 +163,8 @@ function configureNative() {
       handle=".zzzod-cap-drag"
       :disabled="isDisabled"
       class="zzzod-cap-grid"
+      @start="onDragStart"
+      @end="onDragEnd"
     >
       <template #item="{ element: task }">
         <div class="zzzod-cap-card" :class="{ 'is-off': !task.enabled }">

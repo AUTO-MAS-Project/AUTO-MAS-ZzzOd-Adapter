@@ -25,7 +25,7 @@ export type CatalogItem = {
   default_group: boolean
   configurable?: boolean
   jump?: boolean
-  priority: number
+  priority: number | null
 }
 
 export type NativeTask = CatalogItem & { enabled: boolean }
