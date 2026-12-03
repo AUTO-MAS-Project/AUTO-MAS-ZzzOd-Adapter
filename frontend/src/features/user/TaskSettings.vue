@@ -1,14 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { inject, computed, onMounted, ref } from 'vue'
 import { AppModal } from '@auto-mas/ui'
-import { usePanel } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
+import { zzzodRequests } from '../../shared/zzzodRequests'
 import FieldInput from './FieldInput.vue'
 import PlanList from './PlanList.vue'
 import type { Category, Plan, Task, TaskConfigField } from '../../shared/types'
 
-const props = defineProps<{ task: Task; instanceIdx?: number }>()
+const props = defineProps<{ panel: PluginPanelContext; task: Task; instanceIdx?: number }>()
 const emit = defineEmits<{ close: [] }>()
-const { disabled, working, t, get, post, run, report, notify } = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { working, run, report } = feedback
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
+const { get, post } = zzzodRequests(panel)
 
 const fields = ref<TaskConfigField[]>()
 const categories = ref<Category[]>([])
@@ -59,7 +68,7 @@ function submit() {
       values,
     })
     emit('close')
-    notify('success', t('taskConfigSaved'))
+    panel.notify('success', t('taskConfigSaved'))
   })
 }
 
@@ -83,14 +92,14 @@ function setFieldValue(field: TaskConfigField, value: TaskConfigField['value']) 
     <a-spin v-if="loading" />
     <a-form v-else layout="vertical" class="zzzod-modal-body">
       <p v-if="planField" class="zzzod-modal-hint">{{ t('taskPlanHint') }}</p>
-      <PlanList
+      <PlanList :panel="panel"
         v-if="planField"
         v-model="planDraft"
         :columns="planField.columns ?? []"
         :new-item="planField.newItem ?? {}"
         :categories="categories"
       />
-      <FieldInput
+      <FieldInput :panel="panel"
         v-for="field in otherFields"
         :key="field.field"
         :label="field.title"

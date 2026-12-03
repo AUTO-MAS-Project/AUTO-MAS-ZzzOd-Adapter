@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { inject, computed, ref, watch } from 'vue'
 import draggable from 'vuedraggable'
 import {
   ExportOutlined,
@@ -9,13 +9,20 @@ import {
   SortAscendingOutlined,
 } from '@ant-design/icons-vue'
 import { NoData } from '@auto-mas/ui'
-import { usePanel } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
 import TaskSettings from './TaskSettings.vue'
 import type { Task } from '../../shared/types'
 
-const props = defineProps<{ tasks: Task[]; instanceIdx?: number; disabled?: boolean }>()
+const props = defineProps<{ panel: PluginPanelContext; tasks: Task[]; instanceIdx?: number; disabled?: boolean }>()
 const emit = defineEmits<{ save: [tasks: Task[]] }>()
-const { disabled: panelDisabled, t, openRestoreModal, startNativeSession } = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { working } = feedback
+const panelDisabled = computed(() => panel.locked.value || panel.busy.value || working.value)
 
 const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
 const editing = ref<Task>()
@@ -64,11 +71,11 @@ function openSettings(task: Task) {
 }
 
 function openRestore() {
-  openRestoreModal()
+  panel.openRestoreModal?.()
 }
 
 function configureNative() {
-  void startNativeSession()
+  void panel.startNativeSession?.()
 }
 </script>
 
@@ -157,7 +164,7 @@ function configureNative() {
       </template>
     </draggable>
 
-    <TaskSettings
+    <TaskSettings :panel="panel"
       v-if="editing"
       :key="editing.app_id"
       :task="editing"

@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { inject, computed, ref, watch } from 'vue'
 import { FolderOpenOutlined } from '@ant-design/icons-vue'
 import { SwitchTile } from '@auto-mas/ui'
-import { usePanel, type Option, type Value } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import type { Value, Option } from '../../shared/types'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
 
-const props = defineProps<{
+const props = defineProps<{ panel: PluginPanelContext
   label?: string
   value: Value
   options?: Option[]
@@ -19,7 +22,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ change: [value: Value]; browse: [] }>()
 
-const { disabled: panelDisabled, t } = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { working } = feedback
+const panelDisabled = computed(() => panel.locked.value || panel.busy.value || working.value)
 const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
 
 const textDraft = ref(String(props.value ?? ''))

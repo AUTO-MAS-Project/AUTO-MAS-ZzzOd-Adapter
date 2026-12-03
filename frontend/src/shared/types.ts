@@ -1,4 +1,7 @@
-import type { Option, Value } from './bridge'
+import type { PluginPanelValue } from '@auto-mas/host'
+
+export type Value = PluginPanelValue
+export type Option = { label: string; value: string }
 
 export type Instance = {
   idx: number
@@ -106,11 +109,6 @@ export type RecycleEntry = {
 export type ScriptContext = {
   rootPath: string
   users: Option[]
-}
-
-export type UserContext = {
-  rootPath: string
-  base: 'shared' | 'independent' | 'native'
 }
 
 export type Launchers = {
