@@ -501,6 +501,7 @@ onScopeDispose(
         :show-quick-config="false"
         :options="configModeOptions"
         :alert-message="configModeAlert"
+        :base-binding="{ group: 'Info', field: 'Base' }"
       />
 
       <template v-if="hasRoot">
