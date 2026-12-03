@@ -20,6 +20,7 @@
   "plugins.zzzod_adapter.config.Game.ScreenSize.label": "ウィンドウサイズ",
   "plugins.zzzod_adapter.config.Game.WaitTime.label": "起動後の待機時間",
   "plugins.zzzod_adapter.config.Game.label": "ゲーム設定",
+  "plugins.zzzod_adapter.config.Info.Tag.label": "アカウントタグ",
   "plugins.zzzod_adapter.config.Info.Base.options.independent": "独立設定",
   "plugins.zzzod_adapter.config.Info.LauncherMode.label": "一条龍ランチャー",
   "plugins.zzzod_adapter.config.Info.LauncherMode.options.原始": "オリジナル",
