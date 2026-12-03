@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { selectPopupProps } from '../../shared/selectProps'
 import { computed } from 'vue'
 import { FieldLabelWithHint } from '@auto-mas/ui'
 import { usePanel } from '../../shared/bridge'
@@ -46,6 +47,7 @@ const monitorOptions = [
           <FieldLabelWithHint :text="t('screenSize')" variant="form" />
         </template>
         <a-select
+          v-bind="selectPopupProps"
           v-model:value="screenSize"
           :options="screenSizeOptions"
           size="large"
@@ -61,6 +63,7 @@ const monitorOptions = [
           <FieldLabelWithHint :text="t('fullScreen')" variant="form" />
         </template>
         <a-select
+          v-bind="selectPopupProps"
           v-model:value="fullScreen"
           :options="fullScreenOptions"
           size="large"
@@ -106,6 +109,7 @@ const monitorOptions = [
           <FieldLabelWithHint :text="t('monitor')" variant="form" />
         </template>
         <a-select
+          v-bind="selectPopupProps"
           v-model:value="monitor"
           :options="monitorOptions"
           size="large"

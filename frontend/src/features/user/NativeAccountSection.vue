@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { selectPopupProps } from '../../shared/selectProps'
 import { computed } from 'vue'
-import { NoData } from '@auto-mas/ui'
+import { QuestionCircleOutlined } from '@ant-design/icons-vue'
+import { NoData, PathPickerField } from '@auto-mas/ui'
 import { usePanel } from '../../shared/bridge'
 import type { NativeAccountField } from '../../shared/types'
 
@@ -16,7 +18,7 @@ const emit = defineEmits<{
   'update:value': [key: string, value: string]
   save: []
 }>()
-const { t, pickExe } = usePanel()
+const { t, pickExe, run } = usePanel()
 
 const isRequired = (key: string) => {
   if (props.values.game_region === 'cn_b') return key === 'bilibili_account_name'
@@ -25,9 +27,11 @@ const isRequired = (key: string) => {
 
 const canSave = computed(() => props.selected !== null && !props.loading && !props.disabled)
 
-async function chooseGamePath() {
-  const path = await pickExe()
-  if (path) emit('update:value', 'game_path', path)
+function chooseGamePath() {
+  void run(async () => {
+    const path = await pickExe()
+    if (path) emit('update:value', 'game_path', path)
+  })
 }
 
 function update(key: string, value: unknown) {
@@ -47,21 +51,21 @@ function update(key: string, value: unknown) {
                   *
                 </span>
                 {{ field.title }}
+                <a-tooltip v-if="isRequired(field.key)" :title="t('accountRequiredTip')">
+                  <QuestionCircleOutlined class="zzzod-help-icon" />
+                </a-tooltip>
               </span>
             </template>
 
-            <a-input-group v-if="field.key === 'game_path'" compact class="zzzod-path-group">
-              <a-input
-                :value="values[field.key] ?? ''"
-                size="large"
-                :placeholder="t('gamePathPlaceholder')"
-                readonly
-                :disabled="disabled"
-              />
-              <a-button size="large" class="zzzod-path-btn" :disabled="disabled" @click="chooseGamePath">
-                {{ t('browse') }}
-              </a-button>
-            </a-input-group>
+            <PathPickerField
+              v-if="field.key === 'game_path'"
+              :model-value="values[field.key] ?? ''"
+              mode="file"
+              :placeholder="t('gamePathPlaceholder')"
+              :pick-label="t('browse')"
+              :disabled="disabled"
+              @pick="chooseGamePath"
+            />
 
             <a-input-password
               v-else-if="field.key === 'password'"
@@ -73,6 +77,7 @@ function update(key: string, value: unknown) {
             />
 
             <a-select
+              v-bind="selectPopupProps"
               v-else-if="field.options.length"
               :value="values[field.key] ?? undefined"
               :options="field.options"
@@ -95,7 +100,7 @@ function update(key: string, value: unknown) {
 
       <div class="zzzod-native-save-row">
         <a-button type="primary" size="large" :loading="saving" :disabled="!canSave" @click="emit('save')">
-          {{ t('save') }}
+          {{ t('saveSettings') }}
         </a-button>
       </div>
     </template>

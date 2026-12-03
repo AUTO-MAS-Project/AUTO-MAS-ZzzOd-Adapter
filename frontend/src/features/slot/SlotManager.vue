@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { ArrowLeftOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons-vue'
-import { NoData, SectionCard } from '@auto-mas/ui'
+import { computed, ref, watch } from 'vue'
+import { ClearOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons-vue'
+import { AppModal, NoData } from '@auto-mas/ui'
 import { usePanel, type Option } from '../../shared/bridge'
+import { selectPopupProps } from '../../shared/selectProps'
 import type { RecycleEntry, ScriptContext, Slot } from '../../shared/types'
 
 const {
@@ -16,11 +17,11 @@ const {
   run,
   confirm,
   notify,
-  back,
   revision,
 } = usePanel()
 const locked = computed(() => host.locked.value)
 
+const panelKeys = ref<string[]>([])
 const tab = ref<'slots' | 'recycle'>('slots')
 const slots = ref<Slot[]>([])
 const recycle = ref<RecycleEntry[]>([])
@@ -28,10 +29,14 @@ const users = ref<Option[]>([])
 const slotsLoading = ref(false)
 const recycleLoading = ref(false)
 const restoreOpen = ref(false)
+const restoring = ref(false)
 const restoreEntry = ref<RecycleEntry>()
 const restoreMode = ref<'existing' | 'new'>('existing')
 const restoreUser = ref<string>()
 const restoreName = ref('')
+const desktop = (window as Window & {
+  electronAPI?: { openFile?: (path: string) => Promise<{ success: boolean; error?: string }> }
+}).electronAPI
 
 const orphanCount = computed(() => slots.value.filter(slot => slot.kind === 'orphan').length)
 const busy = computed(() => working.value || slotsLoading.value || recycleLoading.value)
@@ -44,8 +49,11 @@ const restoreTargetHint = computed(() => {
   return t('recycleRestoreTargetHint', { slot: pad(entry.slot), ts: formatArchiveTs(entry.ts) })
 })
 const restoreOverwriteHint = computed(() => {
-  const entry = restoreEntry.value
-  return entry ? t('recycleRestoreOverwriteHint', { slot: pad(entry.slot) }) : ''
+  if (restoreMode.value !== 'existing' || !restoreUser.value) return ''
+  const target = slots.value.find(slot =>
+    slot.owners.some(owner => owner.scriptId === host.target.scriptId && owner.userId === restoreUser.value)
+  )
+  return target ? t('recycleRestoreOverwriteHint', { slot: pad(target.idx) }) : ''
 })
 const restoreSubmitDisabled = computed(
   () =>
@@ -188,6 +196,16 @@ function openRestore(entry: RecycleEntry) {
   })
 }
 
+async function openRecycleFolder(entry: RecycleEntry) {
+  if (!desktop?.openFile) return
+  try {
+    const result = await desktop.openFile(entry.path)
+    if (!result.success) notify('error', result.error || t('recycleOpenFailed'))
+  } catch {
+    notify('error', t('recycleOpenFailed'))
+  }
+}
+
 function closeRestore() {
   restoreOpen.value = false
   restoreEntry.value = undefined
@@ -195,52 +213,53 @@ function closeRestore() {
 
 function submitRestore() {
   const entry = restoreEntry.value
-  if (!entry) return
+  if (!entry || restoreSubmitDisabled.value) return
   void run(async () => {
-    await post('recycle/restore', {
-      slot: entry.slot,
-      ts: entry.ts,
-      ...(restoreMode.value === 'existing'
-        ? { targetUser: restoreUser.value ?? '' }
-        : { newUserName: restoreName.value.trim() }),
-    })
+    restoring.value = true
+    try {
+      await post('recycle/restore', {
+        slot: entry.slot,
+        ts: entry.ts,
+        ...(restoreMode.value === 'existing'
+          ? { targetUser: restoreUser.value }
+          : { newUserName: restoreName.value.trim() }),
+      })
+    } finally {
+      restoring.value = false
+    }
     closeRestore()
     notify('success', t('recycleRestoreDone'))
     await Promise.all([loadSlots(), loadRecycle()])
   })
 }
 
-function selectTab(key: string | number) {
-  const next = String(key) === 'recycle' ? 'recycle' : 'slots'
-  tab.value = next
-  if (next === 'recycle' && !recycle.value.length) void run(loadRecycle)
-}
-
-onMounted(refresh)
-watch(revision, () => {
-  void refresh()
+let loadedRevision: number | undefined
+watch([panelKeys, revision, working], ([keys, currentRevision, inFlight]) => {
+  if (!keys.length) {
+    loadedRevision = undefined
+  } else if (!inFlight && loadedRevision !== currentRevision) {
+    loadedRevision = currentRevision
+    refresh()
+  }
 })
 </script>
 
 <template>
-  <div class="zzzod-panel zzzod-slot-page">
-    <header class="zzzod-page-header">
-      <a-button size="large" @click="back">
-        <template #icon><ArrowLeftOutlined /></template>
-        {{ t('back') }}
-      </a-button>
-      <h1 class="zzzod-page-title">{{ t('slotsManage') }}</h1>
-    </header>
-    <p class="zzzod-page-desc">{{ t('slotsManageHint') }}</p>
-
-    <a-alert v-if="locked" type="info" show-icon :message="t('configLocked')" />
-
-    <a-tabs :active-key="tab" size="small" @change="selectTab">
-      <a-tab-pane key="slots" :tab="t('slotTabSlots')">
-        <div class="zzzod-tab-toolbar">
-          <span class="zzzod-muted">{{ t('slotOrphanSummary', { count: orphanCount }) }}</span>
+  <div class="slot-manage-section">
+    <a-collapse v-model:activeKey="panelKeys" ghost>
+      <a-collapse-panel key="slots">
+        <template #header>
+          <h3 class="slot-manage-title">
+            {{ t('slotsManage') }}
+            <a-tooltip :title="t('slotsManageHint')">
+              <QuestionCircleOutlined class="help-icon" />
+            </a-tooltip>
+          </h3>
+        </template>
+        <a-alert v-if="locked" type="info" show-icon :message="t('configLocked')" />
+        <div class="slot-manage-actions">
           <a-space :size="8">
-            <a-button size="small" :loading="slotsLoading" @click="run(loadSlots)">
+            <a-button size="small" :loading="slotsLoading" :disabled="busy" @click="refresh">
               <template #icon><ReloadOutlined /></template>
               {{ t('slotsRefresh') }}
             </a-button>
@@ -248,98 +267,117 @@ watch(revision, () => {
               size="small"
               danger
               :loading="slotsLoading"
-              :disabled="disabled || !orphanCount"
+              :disabled="disabled || busy || !orphanCount"
               @click="cleanOrphans"
             >
-              <template #icon><DeleteOutlined /></template>
+              <template #icon><ClearOutlined /></template>
               {{ t('slotsClean') }}
             </a-button>
           </a-space>
         </div>
-        <a-table
-          size="small"
-          row-key="idx"
-          :columns="slotColumns"
-          :data-source="slotRows"
-          :loading="slotsLoading"
-          :pagination="false"
-        >
-          <template #emptyText>
-            <NoData :description="t('slotEmpty')" />
-          </template>
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'kind'">
-              <a-tag :color="record.kindColor">{{ record.kindLabel }}</a-tag>
-              <a-tooltip v-if="record.conflict" :title="t('slotNativeConflictHint')">
-                <a-tag color="warning" class="zzzod-slot-conflict">
-                  {{ t('slotNativeConflict') }}
-                </a-tag>
-              </a-tooltip>
-            </template>
-          </template>
-        </a-table>
-      </a-tab-pane>
 
-      <a-tab-pane key="recycle" :tab="recycleTab">
-        <div class="zzzod-tab-toolbar">
-          <span class="zzzod-muted">{{ t('recycleHint') }}</span>
-          <a-space :size="8">
-            <a-button size="small" :loading="recycleLoading" @click="run(loadRecycle)">
-              <template #icon><ReloadOutlined /></template>
-              {{ t('slotsRefresh') }}
-            </a-button>
-            <a-button
+        <a-tabs v-model:activeKey="tab" size="small">
+          <a-tab-pane key="slots" :tab="t('slotTabSlots')">
+            <a-table
               size="small"
-              danger
-              :loading="recycleLoading"
-              :disabled="disabled || !recycle.length"
-              @click="clearRecycle"
+              row-key="idx"
+              :columns="slotColumns"
+              :data-source="slotRows"
+              :loading="slotsLoading"
+              :pagination="false"
             >
-              <template #icon><DeleteOutlined /></template>
-              {{ t('recycleClear') }}
-            </a-button>
-          </a-space>
-        </div>
-        <a-table
-          size="small"
-          row-key="key"
-          :columns="recycleColumns"
-          :data-source="recycleRows"
-          :loading="recycleLoading"
-          :pagination="false"
-        >
-          <template #emptyText>
-            <NoData :description="t('recycleEmpty')" />
-          </template>
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'restorable'">
-              <a-button
-                v-if="record.restorable"
-                type="link"
-                size="small"
-                :disabled="disabled || busy"
-                @click="openRestore(record.entry)"
-              >
-                {{ t('recycleRestore') }}
-              </a-button>
-            </template>
-          </template>
-        </a-table>
-      </a-tab-pane>
-    </a-tabs>
+              <template #emptyText>
+                <NoData :description="t('slotEmpty')" />
+              </template>
+              <template #bodyCell="{ column, record }">
+                <template v-if="column.key === 'kind'">
+                  <a-tag :color="record.kindColor">{{ record.kindLabel }}</a-tag>
+                  <a-tooltip v-if="record.conflict" :title="t('slotNativeConflictHint')">
+                    <a-tag color="warning" class="slot-conflict-tag">
+                      {{ t('slotNativeConflict') }}
+                    </a-tag>
+                  </a-tooltip>
+                </template>
+              </template>
+            </a-table>
+          </a-tab-pane>
 
-    <SectionCard v-if="restoreOpen" variant="plain" :title="t('recycleRestore')">
-      <a-alert type="warning" show-icon :message="restoreTargetHint" />
-      <a-radio-group v-model:value="restoreMode" class="zzzod-restore-mode">
+          <a-tab-pane key="recycle" :tab="recycleTab">
+            <div class="slot-manage-hint-row">
+              <a-typography-text type="secondary" class="slot-manage-hint">
+                {{ t('recycleHint') }}
+              </a-typography-text>
+              <a-button
+                size="small"
+                danger
+                :loading="recycleLoading"
+                :disabled="disabled || busy || !recycle.length"
+                @click="clearRecycle"
+              >
+                <template #icon><ClearOutlined /></template>
+                {{ t('recycleClear') }}
+              </a-button>
+            </div>
+            <a-table
+              size="small"
+              row-key="key"
+              :columns="recycleColumns"
+              :data-source="recycleRows"
+              :loading="recycleLoading"
+              :pagination="false"
+            >
+              <template #emptyText>
+                <NoData :description="t('recycleEmpty')" />
+              </template>
+              <template #bodyCell="{ column, record }">
+                <a-space v-if="column.key === 'restorable'" :size="4">
+                  <a-button
+                    v-if="desktop?.openFile"
+                    type="link"
+                    size="small"
+                    @click="openRecycleFolder(record.entry)"
+                  >
+                    {{ t('recycleOpen') }}
+                  </a-button>
+                  <a-button
+                    v-if="record.restorable"
+                    type="link"
+                    size="small"
+                    :disabled="disabled || busy"
+                    @click="openRestore(record.entry)"
+                  >
+                    {{ t('recycleRestore') }}
+                  </a-button>
+                </a-space>
+              </template>
+            </a-table>
+          </a-tab-pane>
+        </a-tabs>
+      </a-collapse-panel>
+    </a-collapse>
+
+    <AppModal
+      v-model:open="restoreOpen"
+      size="sm"
+      :title="t('recycleRestore')"
+      :ok-text="t('recycleRestore')"
+      :cancel-text="t('cancel')"
+      :ok-disabled="restoreSubmitDisabled"
+      :submitting="restoring"
+      @ok="submitRestore"
+    >
+      <a-typography-paragraph type="secondary">{{ restoreTargetHint }}</a-typography-paragraph>
+      <a-radio-group v-model:value="restoreMode" class="restore-mode">
         <a-radio value="existing" :disabled="!users.length">
           {{ t('recycleRestoreToUser') }}
         </a-radio>
         <a-radio value="new">{{ t('recycleRestoreToNewUser') }}</a-radio>
       </a-radio-group>
       <a-select
+        v-bind="selectPopupProps"
         v-if="restoreMode === 'existing'"
         v-model:value="restoreUser"
-        class="zzzod-restore-target"
+        class="restore-mode-target"
         show-search
         option-filter-prop="label"
         :options="users"
@@ -349,25 +387,31 @@ watch(revision, () => {
       <a-input
         v-else
         v-model:value="restoreName"
-        class="zzzod-restore-target"
+        class="restore-mode-target"
         :maxlength="32"
         :placeholder="t('recycleRestoreNewUserName')"
         :disabled="disabled"
       />
-      <span class="zzzod-warning-text">{{ restoreOverwriteHint }}</span>
-      <template #footer>
-        <a-space>
-          <a-button
-            type="primary"
-            :loading="working"
-            :disabled="restoreSubmitDisabled"
-            @click="submitRestore"
-          >
-            {{ t('recycleRestore') }}
-          </a-button>
-          <a-button :disabled="working" @click="closeRestore">{{ t('cancel') }}</a-button>
-        </a-space>
-      </template>
-    </SectionCard>
+      <a-typography-text v-if="restoreOverwriteHint" type="warning" class="restore-target-hint">
+        {{ restoreOverwriteHint }}
+      </a-typography-text>
+    </AppModal>
   </div>
 </template>
+
+<style scoped>
+/* 与页面其它 section 同节奏 */
+.slot-manage-section {
+  margin-bottom: 12px;
+  padding: 20px 24px 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: var(--ant-border-radius-lg);
+  background: var(--app-appearance-surface-bg, var(--ant-color-bg-container));
+}
+
+.restore-target-hint {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+}
+</style>

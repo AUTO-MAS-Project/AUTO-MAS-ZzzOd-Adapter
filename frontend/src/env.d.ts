@@ -65,6 +65,7 @@ declare module '@auto-mas/host' {
   }
 
   export interface PluginPanelContext {
+    readonly mount: { readonly pluginName: string }
     readonly target: PluginPanelTarget
     readonly surface: PluginPanelTarget['kind']
     readonly locale: ComputedRef<string>
@@ -74,7 +75,7 @@ declare module '@auto-mas/host' {
     readonly fieldErrors: ComputedRef<Record<string, string>>
     readonly configRevision: ComputedRef<number>
     readonly scriptName?: ComputedRef<string>
-    readonly scriptType?: ComputedRef<string>
+    readonly scriptType: ComputedRef<string>
     readonly hasBackupTargets?: ComputedRef<boolean>
     readonly nativeSessionActive?: ComputedRef<boolean>
     readonly nativeSessionLoading?: ComputedRef<boolean>
@@ -148,6 +149,22 @@ declare module '@auto-mas/blocks' {
   export const NotifyBlock: AnyComponent
   export const ScriptHooksBlock: AnyComponent
   export const WebhooksBlock: AnyComponent
+}
+
+declare module '@auto-mas/controls' {
+  import type { Component } from 'vue'
+  export type PluginControlValueType = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'any'
+  export interface CustomControlSpec {
+    name: string
+    component: Component
+    valueType: PluginControlValueType
+    validateValue?: (value: unknown) => boolean
+  }
+  export const DEFAULT_DROPDOWN_LIST_HEIGHT: number
+  export const DEFAULT_DROPDOWN_OVERLAY_STYLE: Readonly<{ maxHeight: string; overflowY: string }>
+  export const DeclarativeControl: Component
+  export function resolvePluginPopupContainer(triggerNode?: HTMLElement): HTMLElement
+  export function createCustomControl(spec: CustomControlSpec): Component
 }
 
 declare module 'vue-i18n' {

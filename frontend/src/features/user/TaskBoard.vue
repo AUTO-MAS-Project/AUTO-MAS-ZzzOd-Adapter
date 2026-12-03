@@ -5,7 +5,6 @@ import {
   ExportOutlined,
   HistoryOutlined,
   QuestionCircleOutlined,
-  SettingOutlined,
   SortAscendingOutlined,
 } from '@ant-design/icons-vue'
 import { NoData } from '@auto-mas/ui'
@@ -13,12 +12,12 @@ import { usePanel } from '../../shared/bridge'
 import TaskSettings from './TaskSettings.vue'
 import type { Task } from '../../shared/types'
 
-const props = defineProps<{ tasks: Task[]; instanceIdx?: number; disabled?: boolean }>()
+const props = defineProps<{ tasks: Task[]; description: string; instanceIdx?: number; disabled?: boolean }>()
 const emit = defineEmits<{ save: [tasks: Task[]] }>()
 const { disabled: panelDisabled, t, openRestoreModal, startNativeSession } = usePanel()
 
 const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
-const editing = ref<Task>()
+const editing = ref<string>()
 const draft = ref<Task[]>([])
 
 watch(
@@ -59,10 +58,6 @@ function sortEnabledFirst() {
   commit([...draft.value].sort((left, right) => Number(right.enabled) - Number(left.enabled)))
 }
 
-function openSettings(task: Task) {
-  editing.value = task
-}
-
 function openRestore() {
   openRestoreModal()
 }
@@ -83,10 +78,12 @@ function configureNative() {
         <a-tag color="default">{{ t('taskEnabledSummary', { count: enabledCount }) }}</a-tag>
       </div>
       <div class="zzzod-board-actions">
-        <a-button size="small" :disabled="isDisabled || !draft.length" @click="sortEnabledFirst">
-          <template #icon><SortAscendingOutlined /></template>
-          {{ t('sortTasks') }}
-        </a-button>
+        <a-tooltip :title="t('sortTasksHint')">
+          <a-button size="small" :disabled="isDisabled || !draft.length" @click="sortEnabledFirst">
+            <template #icon><SortAscendingOutlined /></template>
+            {{ t('sortTasks') }}
+          </a-button>
+        </a-tooltip>
         <a-button size="small" :disabled="isDisabled" @click="openRestore">
           <template #icon><HistoryOutlined /></template>
           {{ t('configRestore') }}
@@ -94,7 +91,7 @@ function configureNative() {
       </div>
     </div>
 
-    <p class="zzzod-section-desc">{{ t('oneDragonDesc') }}</p>
+    <p class="zzzod-section-desc">{{ description }}</p>
 
     <NoData v-if="!draft.length" :description="t('noTasks')" />
 
@@ -117,25 +114,24 @@ function configureNative() {
           </span>
           <span class="zzzod-cap-name" :title="task.app_name">{{ task.app_name }}</span>
           <div v-if="task.enabled" class="zzzod-cap-actions">
-            <a-tooltip v-if="task.configurable" :title="t('taskSettings')">
-              <a-button
-                size="small"
-                type="text"
-                class="zzzod-cap-gear"
-                :disabled="isDisabled"
-                :aria-label="t('taskSettings')"
-                @click="openSettings(task)"
-              >
-                <template #icon><SettingOutlined /></template>
-              </a-button>
-            </a-tooltip>
+            <TaskSettings
+              v-if="task.configurable"
+              :task="task"
+              :instance-idx="instanceIdx"
+              :disabled="isDisabled"
+              :open="editing === task.app_id"
+              @update:open="open => {
+                if (open) editing = task.app_id
+                else if (editing === task.app_id) editing = undefined
+              }"
+            />
             <a-tooltip v-if="task.jump" :title="t('taskNativeHint')">
               <a-button
                 size="small"
                 type="text"
                 class="zzzod-cap-gear"
                 :disabled="isDisabled"
-                :aria-label="t('taskNative')"
+                :aria-label="t('taskNativeHint')"
                 @click="configureNative"
               >
                 <template #icon><ExportOutlined /></template>
@@ -156,13 +152,5 @@ function configureNative() {
         </div>
       </template>
     </draggable>
-
-    <TaskSettings
-      v-if="editing"
-      :key="editing.app_id"
-      :task="editing"
-      :instance-idx="instanceIdx"
-      @close="editing = undefined"
-    />
   </div>
 </template>

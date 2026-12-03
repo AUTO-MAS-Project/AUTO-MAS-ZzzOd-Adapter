@@ -1,17 +1,32 @@
 <script setup lang="ts">
-import {
-  ArrowDownOutlined,
-  ArrowUpOutlined,
-  DeleteOutlined,
-  PlusOutlined,
-} from '@ant-design/icons-vue'
+import { selectPopupProps } from '../../shared/selectProps'
+import { computed } from 'vue'
+import draggable from 'vuedraggable'
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import { usePanel, type Option, type Value } from '../../shared/bridge'
-import FieldInput from './FieldInput.vue'
 import type { Category, Plan, PlanColumn } from '../../shared/types'
 
-const props = defineProps<{ columns: PlanColumn[]; newItem: Plan; categories: Category[] }>()
-const plans = defineModel<Plan[]>({ required: true })
-const { disabled, t } = usePanel()
+const props = defineProps<{ columns: PlanColumn[]; newItem: Plan; categories: Category[]; disabled?: boolean }>()
+const model = defineModel<Plan[]>({ required: true })
+const { t } = usePanel()
+let nextKey = 0
+const plans = computed({
+  get: () => {
+    for (const plan of model.value) plan.__key ??= 'plan-' + nextKey++
+    return model.value
+  },
+  set: value => { model.value = value },
+})
+
+function selectValue(plan: Plan, column: PlanColumn) {
+  const value = plan[column.field]
+  return value == null ? undefined : String(value)
+}
+
+function numberValue(plan: Plan, column: PlanColumn) {
+  const value = plan[column.field]
+  return value == null ? null : Number(value)
+}
 
 const categoryOf = (plan: Plan) =>
   props.categories.find(category => category.name === plan.category_name)
@@ -59,67 +74,176 @@ function update(plan: Plan, field: string, value: Value) {
   }
 }
 
-function move(from: number, to: number) {
-  const list = [...plans.value]
-  list.splice(to, 0, list.splice(from, 1)[0])
-  plans.value = list
-}
-
 function remove(index: number) {
   plans.value = plans.value.filter((_, item) => item !== index)
 }
 
 function add() {
-  plans.value = [...plans.value, { ...props.newItem, run_times: 0 }]
+  plans.value = [...plans.value, { ...props.newItem, run_times: 0, __key: 'plan-' + nextKey++ }]
 }
 </script>
 
 <template>
-  <div class="zzzod-stack">
-    <div v-for="(plan, index) in plans" :key="index" class="zzzod-list-card">
-      <a-row :gutter="16">
-        <a-col v-for="column in visibleColumns(plan)" :key="column.field" :xs="24" :md="12">
-          <FieldInput
-            :label="column.title"
-            :value="(plan[column.field] ?? null) as Value"
-            :type="column.type === 'number' ? 'number' : undefined"
-            :options="optionsFor(column, plan)"
-            :disabled="disabled"
-            @change="update(plan, column.field, $event)"
-          />
-        </a-col>
-      </a-row>
-
-      <div class="zzzod-plan-footer">
-        <a-tag color="default">{{ t('planRunTimes', { count: Number(plan.run_times) || 0 }) }}</a-tag>
-        <a-space size="small">
-          <a-button
-            size="small"
-            :disabled="disabled || !index"
-            :aria-label="t('moveUp')"
-            @click="move(index, index - 1)"
+  <div class="plan-editor">
+    <draggable
+      v-model="plans"
+      item-key="__key"
+      handle=".plan-drag-handle"
+      :animation="200"
+      :disabled="disabled"
+      class="plan-list"
+    >
+      <template #item="{ element: plan, index }">
+        <div class="plan-item">
+          <span
+            class="plan-drag-handle"
+            :title="t('dragSortHint')"
+            :aria-label="t('dragSortHint')"
           >
-            <template #icon><ArrowUpOutlined /></template>
-          </a-button>
-          <a-button
-            size="small"
-            :disabled="disabled || index === plans.length - 1"
-            :aria-label="t('moveDown')"
-            @click="move(index, index + 1)"
-          >
-            <template #icon><ArrowDownOutlined /></template>
-          </a-button>
-          <a-button size="small" danger :disabled="disabled" @click="remove(index)">
-            <template #icon><DeleteOutlined /></template>
-            {{ t('planDelete') }}
-          </a-button>
-        </a-space>
-      </div>
-    </div>
+            <span class="drag-dots" aria-hidden="true"></span>
+          </span>
+          <div class="plan-fields">
+            <div v-for="col in visibleColumns(plan)" :key="col.field" class="plan-field">
+              <span class="plan-field-label">{{ col.title }}</span>
+              <a-select
+                v-bind="selectPopupProps"
+                v-if="col.type !== 'number'"
+                :value="selectValue(plan, col)"
+                :options="optionsFor(col, plan)"
+                size="small"
+                class="plan-field-control"
+                :disabled="disabled"
+                @change="(value: unknown) => update(plan, col.field, String(value))"
+              />
+              <a-input-number
+                v-else
+                :value="numberValue(plan, col)"
+                size="small"
+                class="plan-field-control"
+                :disabled="disabled"
+                @change="(value: number | null) => update(plan, col.field, value)"
+              />
+            </div>
+          </div>
+          <div class="plan-item-side">
+            <span class="plan-run-times">
+              {{ t('planRunTimes', { count: Number(plan.run_times) || 0 }) }}
+            </span>
+            <a-button
+              size="small"
+              type="text"
+              class="plan-delete"
+              :aria-label="t('planDelete')"
+              :disabled="disabled"
+              @click="remove(index)"
+            >
+              <template #icon><DeleteOutlined /></template>
+            </a-button>
+          </div>
+        </div>
+      </template>
+    </draggable>
 
-    <a-button type="dashed" block :disabled="disabled" @click="add">
+    <a-button size="small" type="dashed" block class="plan-add" :disabled="disabled" @click="add">
       <template #icon><PlusOutlined /></template>
       {{ t('planAdd') }}
     </a-button>
   </div>
 </template>
+
+<style scoped>
+.plan-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-fill-quaternary);
+}
+
+.plan-drag-handle {
+  cursor: grab;
+  padding: 6px 2px;
+  color: var(--ant-color-text-quaternary);
+  display: inline-flex;
+  align-items: center;
+}
+
+.plan-drag-handle:hover {
+  color: var(--ant-color-text-secondary);
+}
+
+.drag-dots {
+  display: inline-block;
+  width: 8px;
+  height: 12px;
+  background-image: radial-gradient(circle, currentColor 1px, transparent 1.2px);
+  background-size: 4px 4px;
+}
+
+.plan-fields {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.plan-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.plan-field-label {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+}
+
+.plan-field-control {
+  min-width: 120px;
+}
+
+.plan-item-side {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.plan-run-times {
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+  white-space: nowrap;
+}
+
+/* 删除按钮：深红低透明，悬停全透明度（项目约定） */
+.plan-delete {
+  color: var(--ant-color-error);
+  opacity: 0.75;
+}
+
+.plan-delete:hover {
+  opacity: 1;
+  color: var(--ant-color-error);
+}
+
+.plan-add {
+  margin-top: 2px;
+}
+</style>

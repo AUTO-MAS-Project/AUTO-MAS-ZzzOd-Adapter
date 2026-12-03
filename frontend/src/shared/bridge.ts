@@ -18,6 +18,7 @@ function createPanel(host: HostPluginPanelContext) {
   const error = ref('')
 
   const config = computed<Config>(() => host.values.value ?? {})
+  const isSetup = computed(() => host.target.kind === 'setup')
   const localeCode = computed(() => host.locale.value)
   const revision = computed(() => host.configRevision.value)
   const disabled = computed(() => host.locked.value || host.busy.value || working.value)
@@ -40,7 +41,9 @@ function createPanel(host: HostPluginPanelContext) {
     const result = (await host.request(method, path, body)) as PluginPanelRequestResult<T>
     if (!result.ok || (result.data?.code !== undefined && result.data.code !== 200)) {
       const message = result.data?.message || result.data?.detail
-      throw new Error(typeof message === 'string' ? message : `HTTP ${result.status}`)
+      throw new Error(
+        typeof message === 'string' ? message : t('requestFailed', { status: result.status })
+      )
     }
     return result.data
   }
@@ -70,7 +73,7 @@ function createPanel(host: HostPluginPanelContext) {
     )
   }
 
-  // 子页可能从账号页打开（此时 target 是 user），但脚本级数据仍按 scriptId 读取。
+  // 槽位管理恢复快照时需要读取当前托管脚本下的账号列表。
   function scriptContext<T>() {
     return request<T>('GET', `/editor/script/${host.target.scriptId!}`)
   }
@@ -88,8 +91,13 @@ function createPanel(host: HostPluginPanelContext) {
     }
   }
 
-  async function save(group: string, field: string, value: Value) {
-    const result = await host.saveConfig([{ group, field, value }], 'commit')
+  async function save(
+    group: string,
+    field: string,
+    value: Value,
+    phase: 'draft' | 'commit' = 'commit'
+  ) {
+    const result = await host.saveConfig([{ group, field, value }], phase)
     if (!result.ok) throw new Error(result.message || t('saveFailed'))
   }
 
@@ -123,14 +131,6 @@ function createPanel(host: HostPluginPanelContext) {
     host.notify(severity, message)
   }
 
-  function openPage(pageId: string) {
-    host.openPage?.(pageId)
-  }
-
-  function back() {
-    host.back?.()
-  }
-
   function openRestoreModal() {
     host.openRestoreModal?.()
   }
@@ -146,6 +146,7 @@ function createPanel(host: HostPluginPanelContext) {
   return {
     host,
     config,
+    isSetup,
     locale: localeCode,
     disabled,
     working,
@@ -164,8 +165,6 @@ function createPanel(host: HostPluginPanelContext) {
     pickFolder,
     confirm,
     notify,
-    openPage,
-    back,
     openRestoreModal,
     startNativeSession,
     onConfigReloaded,

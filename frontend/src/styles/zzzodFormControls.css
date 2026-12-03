@@ -1,57 +1,23 @@
-/* 表单控件形态：原生账号区块与启动参数区块共用（对齐 v5.10.0-beta.1） */
-.zzzod-form-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  color: var(--ant-color-text);
-}
+@scope (.mas-plugin-root[data-plugin-id="zzzod_adapter"]) {
+  /* 表单控件形态：原生账号区块与启动参数区块共用（对齐 v5.10.0-beta.1） */
+  .zzzod-form-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--ant-color-text);
+  }
 
-.zzzod-required-mark {
-  color: var(--ant-color-error);
-  margin-right: 2px;
-}
+  .zzzod-required-mark {
+    color: var(--ant-color-error);
+    margin-right: 2px;
+  }
 
-.zzzod-control-hint {
-  display: block;
-  margin-top: 6px;
-  color: var(--ant-color-text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-/* 路径/摘要统一边框拼接控件 */
-.zzzod-path-group {
-  display: flex !important;
-  width: 100%;
-  border: 1px solid var(--ant-color-border);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.zzzod-path-group .ant-input,
-.zzzod-path-group .ant-input-affix-wrapper {
-  flex: 1;
-  min-width: 0;
-  border: none !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-}
-
-.zzzod-path-btn {
-  flex: 0 0 auto;
-  border: none !important;
-  border-left: 1px solid var(--ant-color-border-secondary) !important;
-  border-radius: 0 !important;
-  background: var(--ant-color-primary-bg) !important;
-  color: var(--ant-color-primary) !important;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.zzzod-path-btn:disabled,
-.zzzod-path-btn.ant-btn-disabled {
-  background: var(--ant-color-fill-tertiary) !important;
-  color: var(--ant-color-text-disabled) !important;
-  cursor: not-allowed;
+  .zzzod-control-hint {
+    display: block;
+    margin-top: 6px;
+    color: var(--ant-color-text-secondary);
+    font-size: 12px;
+    line-height: 1.6;
+  }
 }
