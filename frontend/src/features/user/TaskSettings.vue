@@ -1,15 +1,24 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { inject, computed, onBeforeUnmount, ref, watch } from 'vue'
 import { SettingOutlined } from '@ant-design/icons-vue'
 import { AppModal } from '@auto-mas/ui'
-import { usePanel, type Value } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
+import { zzzodRequests } from '../../shared/zzzodRequests'
+import type { Value } from '../../shared/types'
 import { selectPopupProps } from '../../shared/selectProps'
 import PlanList from './PlanList.vue'
 import type { Category, Plan, Task, TaskConfigField } from '../../shared/types'
 
-const props = defineProps<{ task: Task; instanceIdx?: number; disabled: boolean }>()
+const props = defineProps<{ panel: PluginPanelContext; task: Task; instanceIdx?: number; disabled: boolean }>()
 const open = defineModel<boolean>('open', { required: true })
-const { t, get, post, report, notify } = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { report } = feedback
+const { get, post } = zzzodRequests(panel)
 
 const fields = ref<TaskConfigField[]>()
 const categories = ref<Category[]>([])
@@ -119,7 +128,7 @@ async function submit() {
       values,
     })
     open.value = false
-    notify('success', t('taskConfigSaved'))
+    panel.notify('success', t('taskConfigSaved'))
   } catch (cause) {
     report(cause)
   } finally {
@@ -194,6 +203,7 @@ async function submit() {
     <div class="zzzod-plan-modal">
       <p class="zzzod-plan-hint">{{ t('taskPlanHint') }}</p>
       <PlanList
+        :panel="panel"
         v-model="planDraft"
         :columns="planField.columns ?? []"
         :new-item="planField.newItem ?? {}"

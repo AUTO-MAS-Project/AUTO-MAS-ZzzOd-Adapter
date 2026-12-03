@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { selectPopupProps } from '../../shared/selectProps'
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
 import { QuestionCircleOutlined } from '@ant-design/icons-vue'
 import { NoData, PathPickerField } from '@auto-mas/ui'
-import { usePanel } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
+import { pickGameExecutable } from '../../shared/gameExecutable'
 import type { NativeAccountField } from '../../shared/types'
 
-const props = defineProps<{
+const props = defineProps<{ panel: PluginPanelContext
   fields: NativeAccountField[]
   values: Record<string, string>
   loading: boolean
@@ -18,7 +21,11 @@ const emit = defineEmits<{
   'update:value': [key: string, value: string]
   save: []
 }>()
-const { t, pickExe, run } = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { run } = feedback
 
 const isRequired = (key: string) => {
   if (props.values.game_region === 'cn_b') return key === 'bilibili_account_name'
@@ -29,7 +36,7 @@ const canSave = computed(() => props.selected !== null && !props.loading && !pro
 
 function chooseGamePath() {
   void run(async () => {
-    const path = await pickExe()
+    const path = await pickGameExecutable(panel)
     if (path) emit('update:value', 'game_path', path)
   })
 }

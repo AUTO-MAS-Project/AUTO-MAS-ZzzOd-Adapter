@@ -1,25 +1,24 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { ClearOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 import { AppModal, NoData } from '@auto-mas/ui'
-import { usePanel, type Option } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
+import { zzzodRequests } from '../../shared/zzzodRequests'
 import { selectPopupProps } from '../../shared/selectProps'
-import type { RecycleEntry, ScriptContext, Slot } from '../../shared/types'
+import type { Option, RecycleEntry, ScriptContext, Slot } from '../../shared/types'
 
-const {
-  host,
-  disabled,
-  working,
-  t,
-  scriptContext,
-  get,
-  post,
-  run,
-  confirm,
-  notify,
-  revision,
-} = usePanel()
-const locked = computed(() => host.locked.value)
+const props = defineProps<{ panel: PluginPanelContext }>()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { working, run } = feedback
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
+const revision = panel.configRevision
+const { scriptContext, get, post } = zzzodRequests(panel)
+const locked = computed(() => panel.locked.value)
 
 const panelKeys = ref<string[]>([])
 const tab = ref<'slots' | 'recycle'>('slots')
@@ -28,6 +27,8 @@ const recycle = ref<RecycleEntry[]>([])
 const users = ref<Option[]>([])
 const slotsLoading = ref(false)
 const recycleLoading = ref(false)
+let slotListVersion = 0
+let recycleListVersion = 0
 const restoreOpen = ref(false)
 const restoring = ref(false)
 const restoreEntry = ref<RecycleEntry>()
@@ -51,7 +52,7 @@ const restoreTargetHint = computed(() => {
 const restoreOverwriteHint = computed(() => {
   if (restoreMode.value !== 'existing' || !restoreUser.value) return ''
   const target = slots.value.find(slot =>
-    slot.owners.some(owner => owner.scriptId === host.target.scriptId && owner.userId === restoreUser.value)
+    slot.owners.some(owner => owner.scriptId === panel.target.scriptId && owner.userId === restoreUser.value)
   )
   return target ? t('recycleRestoreOverwriteHint', { slot: pad(target.idx) }) : ''
 })
@@ -141,20 +142,24 @@ function formatArchiveTs(ts: string) {
 }
 
 async function loadSlots() {
+  const version = ++slotListVersion
   slotsLoading.value = true
   try {
-    slots.value = (await get<{ data: Slot[] }>('slots')).data
+    const result = await get<{ data: Slot[] }>('slots')
+    if (version === slotListVersion) slots.value = result.data
   } finally {
-    slotsLoading.value = false
+    if (version === slotListVersion) slotsLoading.value = false
   }
 }
 
 async function loadRecycle() {
+  const version = ++recycleListVersion
   recycleLoading.value = true
   try {
-    recycle.value = (await get<{ data: RecycleEntry[] }>('recycle')).data
+    const result = await get<{ data: RecycleEntry[] }>('recycle')
+    if (version === recycleListVersion) recycle.value = result.data
   } finally {
-    recycleLoading.value = false
+    if (version === recycleListVersion) recycleLoading.value = false
   }
 }
 
@@ -166,9 +171,9 @@ function refresh() {
 
 function cleanOrphans() {
   void run(async () => {
-    if (!(await confirm(t('slotsCleanConfirm', { count: orphanCount.value }), true))) return
+    if (!(await panel.confirm({ message: t('slotsCleanConfirm', { count: orphanCount.value }), danger: true })).confirmed) return
     const result = await post<{ data: number[] }>('slots/clean')
-    notify('success', t('slotsCleanDone', { count: result.data.length }))
+    panel.notify('success', t('slotsCleanDone', { count: result.data.length }))
     await Promise.all([loadSlots(), loadRecycle()])
   })
 }
@@ -176,11 +181,11 @@ function cleanOrphans() {
 function clearRecycle() {
   void run(async () => {
     const size = formatBytes(recycle.value.reduce((total, entry) => total + entry.size, 0))
-    if (!(await confirm(t('recycleClearConfirm', { count: recycle.value.length, size }), true)))
+    if (!(await panel.confirm({ message: t('recycleClearConfirm', { count: recycle.value.length, size }), danger: true })).confirmed)
       return
     const result = await post<{ data: number }>('recycle/clear')
     closeRestore()
-    notify('success', t('recycleClearDone', { count: result.data }))
+    panel.notify('success', t('recycleClearDone', { count: result.data }))
     await Promise.all([loadSlots(), loadRecycle()])
   })
 }
@@ -200,9 +205,9 @@ async function openRecycleFolder(entry: RecycleEntry) {
   if (!desktop?.openFile) return
   try {
     const result = await desktop.openFile(entry.path)
-    if (!result.success) notify('error', result.error || t('recycleOpenFailed'))
+    if (!result.success) panel.notify('error', result.error || t('recycleOpenFailed'))
   } catch {
-    notify('error', t('recycleOpenFailed'))
+    panel.notify('error', t('recycleOpenFailed'))
   }
 }
 
@@ -228,7 +233,7 @@ function submitRestore() {
       restoring.value = false
     }
     closeRestore()
-    notify('success', t('recycleRestoreDone'))
+    panel.notify('success', t('recycleRestoreDone'))
     await Promise.all([loadSlots(), loadRecycle()])
   })
 }

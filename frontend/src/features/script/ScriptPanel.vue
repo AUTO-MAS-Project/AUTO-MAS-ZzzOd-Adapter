@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, provide, reactive, ref, watch } from 'vue'
 import { AppstoreOutlined, ControlOutlined, ThunderboltOutlined } from '@ant-design/icons-vue'
 import { GameBindingBlock } from '@auto-mas/blocks'
 import {
@@ -10,14 +10,25 @@ import {
   SectionCard,
   SwitchTile,
 } from '@auto-mas/ui'
-import { usePanel, type HostPluginPanelContext, type Value } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
+import { translatePanelLabel } from '../../shared/panelLabels'
 import { selectPopupProps } from '../../shared/selectProps'
-import type { Launchers } from '../../shared/types'
+import type { Launchers, Value } from '../../shared/types'
+import { zzzodRequests } from '../../shared/zzzodRequests'
 import SlotManager from '../slot/SlotManager.vue'
 
-defineProps<{ panel: HostPluginPanelContext }>()
-
-const { config, disabled, error, fieldError, get, isSetup, pickFolder, t, save, run } = usePanel()
+const props = defineProps<{ panel: PluginPanelContext }>()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = createOperationFeedback(panel.notify)
+provide(operationFeedbackKey, feedback)
+const { working, error, run } = feedback
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
+const config = panel.values
+const { get } = zzzodRequests(panel)
+const isSetup = computed(() => panel.target.kind === 'setup')
+const fieldError = (group: string, field: string) => panel.fieldErrors.value[`${group}.${field}`]
 const name = ref('')
 const rootPath = computed(() => String(config.value.Info?.RootPath ?? ''))
 const runCollapsed = ref(isSetup.value)
@@ -55,8 +66,9 @@ watch(
   { immediate: true }
 )
 
-function saveField(group: string, field: string, value: Value) {
-  return save(group, field, value, isSetup.value ? 'draft' : 'commit')
+async function saveField(group: string, field: string, value: Value) {
+  const result = await panel.saveConfig([{ group, field, value }], isSetup.value ? 'draft' : 'commit')
+  if (!result.ok) throw new Error(result.message || t('saveFailed'))
 }
 
 function commitName() {
@@ -66,7 +78,8 @@ function commitName() {
 
 function selectRootPath() {
   void run(async () => {
-    const path = await pickFolder()
+    const { code, path } = await panel.pickPath({ mode: 'folder' })
+    if (code) throw new Error(t('pickerUnavailable'))
     if (path && path !== rootPath.value) await saveField('Info', 'RootPath', path)
   })
 }
@@ -87,8 +100,8 @@ const limits = reactive({
 })
 
 watch(
-  config,
-  latest => {
+  [config, () => panel.configRevision.value],
+  ([latest]) => {
     const gameFields = latest.Game ?? {}
     const runFields = latest.Run ?? {}
     game.Enabled = Boolean(gameFields.Enabled)
@@ -327,7 +340,7 @@ function commitAccountSwitch(value: unknown) {
       </a-row>
     </SectionCard>
 
-    <SlotManager v-if="!isSetup" />
+    <SlotManager v-if="!isSetup" :panel="panel" />
   </a-form>
 </template>
 

@@ -3,12 +3,15 @@ import { selectPopupProps } from '../../shared/selectProps'
 import { computed } from 'vue'
 import draggable from 'vuedraggable'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue'
-import { usePanel, type Option, type Value } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import type { Option, Value } from '../../shared/types'
 import type { Category, Plan, PlanColumn } from '../../shared/types'
 
-const props = defineProps<{ columns: PlanColumn[]; newItem: Plan; categories: Category[]; disabled?: boolean }>()
+const props = defineProps<{ panel: PluginPanelContext; columns: PlanColumn[]; newItem: Plan; categories: Category[]; disabled?: boolean }>()
 const model = defineModel<Plan[]>({ required: true })
-const { t } = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
 let nextKey = 0
 const plans = computed({
   get: () => {

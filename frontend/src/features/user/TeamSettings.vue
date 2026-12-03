@@ -1,15 +1,27 @@
 <script setup lang="ts">
 import { selectPopupProps } from '../../shared/selectProps'
-import { computed, ref, watch } from 'vue'
+import { inject, computed, ref, watch } from 'vue'
 import { CaretRightOutlined, QuestionCircleOutlined } from '@ant-design/icons-vue'
-import { usePanel, type Option } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import type { Option } from '../../shared/types'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
+import { zzzodRequests } from '../../shared/zzzodRequests'
 import type { TeamConfig } from '../../shared/types'
 
-const props = defineProps<{ instanceIdx?: number; disabled?: boolean }>()
-const { disabled: panelDisabled, working, t, get, post, run, notify, revision } = usePanel()
+const props = defineProps<{ panel: PluginPanelContext; instanceIdx?: number; disabled?: boolean }>()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { working, run } = feedback
+const panelDisabled = computed(() => panel.locked.value || panel.busy.value || working.value)
+const revision = panel.configRevision
+const { get, post } = zzzodRequests(panel)
 const collapsed = ref(true)
 const data = ref<TeamConfig>()
 const baseline = ref('')
+let teamVersion = 0
 const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
 const dirty = computed(
   () => Boolean(data.value && JSON.stringify(data.value.teams) !== baseline.value)
@@ -20,7 +32,10 @@ const agents = computed<Option[]>(() => [
 ])
 
 async function reload() {
-  const result = await get<TeamConfig>('teams', { instanceIdx: props.instanceIdx })
+  const version = ++teamVersion
+  const instanceIdx = props.instanceIdx
+  const result = await get<TeamConfig>('teams', { instanceIdx })
+  if (version !== teamVersion || instanceIdx !== props.instanceIdx) return
   for (const team of result.teams) {
     team.agents = Array.from({ length: 3 }, (_, index) => team.agents[index] || 'unknown')
   }
@@ -57,7 +72,7 @@ function save() {
     }))
     await post('teams/save', { instanceIdx: props.instanceIdx, teams })
     await reload()
-    notify('success', t('teamsSaved'))
+    panel.notify('success', t('teamsSaved'))
   })
 }
 </script>
