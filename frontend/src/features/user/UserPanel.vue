@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, provide, ref, watch } from 'vue'
 import { ImportOutlined, QuestionCircleOutlined } from '@ant-design/icons-vue'
 import { BasicInfoBlock, ConfigSourceBlock, NotifyBlock, ScriptHooksBlock } from '@auto-mas/blocks'
 import { FieldLabelWithHint, NoData, SectionCard } from '@auto-mas/ui'
-import { usePanel, type HostPluginPanelContext, type Option, type Value } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import type { Value, Option } from '../../shared/types'
+import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
+import { zzzodRequests } from '../../shared/zzzodRequests'
 import type {
   CatalogItem,
   Instance,
   Launchers,
   NativeConfig,
   Task,
-  UserContext,
 } from '../../shared/types'
 import InstanceManager from './InstanceManager.vue'
 import LaunchArgumentFields from './LaunchArgumentFields.vue'
@@ -19,26 +22,22 @@ import TaskBoard from './TaskBoard.vue'
 import TeamSettings from './TeamSettings.vue'
 import UserGame from './UserGame.vue'
 
-defineProps<{ panel: HostPluginPanelContext }>()
+const props = defineProps<{ panel: PluginPanelContext }>()
 
-const {
-  config,
-  revision,
-  disabled,
-  error,
-  t,
-  report,
-  context,
-  get,
-  post,
-  run,
-  save,
-  confirm,
-  notify,
-  onConfigReloaded,
-} = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = createOperationFeedback(panel.notify)
+provide(operationFeedbackKey, feedback)
+const { working, error, run, report } = feedback
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
+const config = panel.values
+const revision = panel.configRevision
+const { userInstallation, get, post } = zzzodRequests(panel)
 
-const editor = ref<UserContext>()
+const scriptRoot = ref('')
+let refreshVersion = 0
+let instancesVersion = 0
+let nativeVersion = 0
 const instances = ref<Instance[]>([])
 const launchers = ref<Launchers>()
 const catalog = ref<CatalogItem[]>([])
@@ -53,10 +52,8 @@ const reloadHint = ref(false)
 const importRevision = ref(0)
 const launchArgsOpen = ref<string[]>([])
 
-const nativeMode = computed(
-  () => String(config.value.Info?.Base ?? editor.value?.base ?? 'independent') === 'native'
-)
-const hasRoot = computed(() => Boolean(editor.value?.rootPath))
+const nativeMode = computed(() => config.value.Info?.Base === 'native')
+const hasRoot = computed(() => Boolean(scriptRoot.value))
 const configModeOptions = computed(() => [
   {
     value: 'shared',
@@ -145,8 +142,8 @@ const launchArgumentOn = computed(() =>
 )
 const taskScope = computed(() =>
   JSON.stringify([
-    editor.value?.rootPath,
-    editor.value?.base,
+    scriptRoot.value,
+    config.value.Info?.Base,
     native.value?.instanceIdx,
     importRevision.value,
   ])
@@ -214,7 +211,11 @@ watch(
       })
       return
     }
-    if (base !== 'native' && previous === 'native') applyNative(undefined)
+    if (base !== 'native' && previous === 'native') {
+      nativeVersion++
+      nativeLoading.value = false
+      applyNative(undefined)
+    }
   }
 )
 
@@ -236,32 +237,40 @@ function applyNative(data: NativeConfig | undefined) {
 }
 
 async function loadInstances() {
+  const version = ++instancesVersion
   const [instanceData, launcherData, catalogData] = await Promise.all([
     get<{ data: Instance[] }>('instances'),
     get<Launchers>('launchers'),
     get<{ data: CatalogItem[] }>('catalog'),
   ])
+  if (version !== instancesVersion) return
   instances.value = instanceData.data
   launchers.value = launcherData
   catalog.value = catalogData.data
 }
 
 async function loadNative(instanceIdx: number) {
+  const version = ++nativeVersion
   nativeLoading.value = true
   try {
     const data = await getNative(instanceIdx)
-    applyNative(data)
+    if (version === nativeVersion) applyNative(data)
   } finally {
-    nativeLoading.value = false
+    if (version === nativeVersion) nativeLoading.value = false
   }
 }
 
 async function refresh() {
+  const version = ++refreshVersion
   loading.value = true
   try {
-    const status = await context<UserContext>()
-    editor.value = status
-    if (!status.rootPath) {
+    const { rootPath } = await userInstallation()
+    if (version !== refreshVersion) return
+    scriptRoot.value = rootPath
+    if (!rootPath) {
+      instancesVersion++
+      nativeVersion++
+      nativeLoading.value = false
       instances.value = []
       catalog.value = []
       applyNative(undefined)
@@ -269,17 +278,18 @@ async function refresh() {
       return
     }
     await loadInstances()
-    if (status.base !== 'native' || !instances.value.length) {
+    if (version !== refreshVersion) return
+    if (!nativeMode.value || !instances.value.length) {
       applyNative(undefined)
     } else {
       const selected = instances.value.find(item => item.active)?.idx ?? instances.value[0].idx
       await loadNative(selected)
     }
-    reloadHint.value = false
+    if (version === refreshVersion) reloadHint.value = false
   } catch (cause) {
-    report(cause)
+    if (version === refreshVersion) report(cause)
   } finally {
-    loading.value = false
+    if (version === refreshVersion) loading.value = false
   }
 }
 
@@ -325,7 +335,7 @@ function saveNativeAccount() {
         instanceRun: native.value?.instanceRun,
         afterDone: native.value?.afterDone,
       })
-      notify('success', t('nativeSaved'))
+      panel.notify('success', t('nativeSaved'))
     } finally {
       nativeSaving.value = false
     }
@@ -355,7 +365,10 @@ function mergeNativeTasks(tasks: Task[]) {
 function saveTasks(tasks: Task[]) {
   const values = tasks.map(({ app_id, enabled }) => ({ app_id, enabled }))
   if (!nativeMode.value) {
-    void run(() => save('OneDragon', 'AppList', JSON.stringify(values)))
+    void run(async () => {
+      const result = await panel.saveConfig([{ group: 'OneDragon', field: 'AppList', value: JSON.stringify(values) }], 'commit')
+      if (!result.ok) throw new Error(result.message || t('saveFailed'))
+    })
     return
   }
   if (!native.value) return
@@ -368,7 +381,10 @@ function setNativeAccountValue(key: string, value: string) {
 }
 
 function saveGame(field: string, value: Value) {
-  void run(() => save('Game', field, value))
+  void run(async () => {
+    const result = await panel.saveConfig([{ group: 'Game', field: field, value: value }], 'commit')
+    if (!result.ok) throw new Error(result.message || t('saveFailed'))
+  })
 }
 
 function saveGameScreenSize(value: string) {
@@ -401,11 +417,17 @@ function saveAfterDone(next: unknown) {
     saveNative({ afterDone: value })
     return
   }
-  void run(() => save('OneDragon', 'AfterDone', value))
+  void run(async () => {
+    const result = await panel.saveConfig([{ group: 'OneDragon', field: 'AfterDone', value: value }], 'commit')
+    if (!result.ok) throw new Error(result.message || t('saveFailed'))
+  })
 }
 
 function savePushLogMode(next: unknown) {
-  void run(() => save('Notify', 'PushLogMode', String(next ?? '')))
+  void run(async () => {
+    const result = await panel.saveConfig([{ group: 'Notify', field: 'PushLogMode', value: String(next ?? '') }], 'commit')
+    if (!result.ok) throw new Error(result.message || t('saveFailed'))
+  })
 }
 
 function saveInstanceRunMode(next: unknown) {
@@ -417,7 +439,10 @@ function saveInstanceRunMode(next: unknown) {
 }
 
 function saveLauncherMode(next: unknown) {
-  void run(() => save('Info', 'LauncherMode', String(next ?? '自动')))
+  void run(async () => {
+    const result = await panel.saveConfig([{ group: 'Info', field: 'LauncherMode', value: String(next ?? '自动') }], 'commit')
+    if (!result.ok) throw new Error(result.message || t('saveFailed'))
+  })
 }
 
 function saveLaunchArgument(raw: unknown) {
@@ -426,14 +451,17 @@ function saveLaunchArgument(raw: unknown) {
     saveNativeLaunchField('launch_argument', value)
     return
   }
-  void run(() => save('Game', 'LaunchArgument', value))
+  void run(async () => {
+    const result = await panel.saveConfig([{ group: 'Game', field: 'LaunchArgument', value: value }], 'commit')
+    if (!result.ok) throw new Error(result.message || t('saveFailed'))
+  })
 }
 
 function importConfig() {
   const source = importIdx.value
   if (source === undefined) return
   void run(async () => {
-    if (!(await confirm(t('importConfirmDesc'), true))) return
+    if (!(await panel.confirm({ message: t('importConfirmDesc'), danger: true })).confirmed) return
     importLoading.value = true
     try {
       const previousRevision = revision.value
@@ -442,7 +470,7 @@ function importConfig() {
       importRevision.value++
       reloadHint.value = revision.value === previousRevision
       await refresh()
-      notify('success', t('importSuccess'))
+      panel.notify('success', t('importSuccess'))
     } finally {
       importLoading.value = false
     }
@@ -452,9 +480,11 @@ function importConfig() {
 refresh()
 
 // 宿主「配置恢复」成功后会回读配置：账号/原生数据都从后端重拉，避免旧表单值写回。
-onConfigReloaded(() => {
-  void refresh()
-})
+onScopeDispose(
+  panel.onConfigReloaded(() => {
+    void refresh()
+  })
+)
 </script>
 
 <template>
@@ -544,7 +574,7 @@ onConfigReloaded(() => {
         </a-row>
 
         <template v-if="nativeMode">
-          <InstanceManager
+          <InstanceManager :panel="panel"
             :instances="instances"
             :update-instances="updateInstances"
             :selected="native?.instanceIdx"
@@ -578,7 +608,7 @@ onConfigReloaded(() => {
 
           <a-alert type="info" show-icon :message="t('directBindAlert')" />
 
-          <NativeAccountSection
+          <NativeAccountSection :panel="panel"
             :fields="native?.account ?? []"
             :values="nativeAccount"
             :loading="nativeLoading"
@@ -590,7 +620,7 @@ onConfigReloaded(() => {
           />
         </template>
 
-        <UserGame v-else :disabled="loading || disabled" />
+        <UserGame :panel="panel" v-else :disabled="loading || disabled" />
 
         <a-row :gutter="24">
           <a-col :xs="24" :md="12">
@@ -649,7 +679,7 @@ onConfigReloaded(() => {
           <a-collapse-panel key="launch-args" :header="t('launchArgsDetail')">
             <a-spin :spinning="nativeLoading">
               <template v-if="nativeMode">
-                <LaunchArgumentFields
+                <LaunchArgumentFields :panel="panel"
                   v-if="launchArgs"
                   v-model:screen-size="launchArgs.screen_size"
                   v-model:full-screen="launchArgs.full_screen"
@@ -667,7 +697,7 @@ onConfigReloaded(() => {
                 />
                 <NoData v-else :description="t('directPickInstanceFirst')" />
               </template>
-              <LaunchArgumentFields
+              <LaunchArgumentFields :panel="panel"
                 v-else
                 :screen-size="String(config.Game?.ScreenSize ?? '1920x1080')"
                 :full-screen="String(config.Game?.FullScreen ?? '0')"
@@ -690,7 +720,7 @@ onConfigReloaded(() => {
 
       <SectionCard variant="plain" :title="t('runConfiguration')">
         <a-alert v-if="reloadHint" type="info" show-icon :message="t('importReload')" />
-        <TaskBoard
+        <TaskBoard :panel="panel"
           v-if="taskList"
           :key="'tasks' + taskScope"
           :tasks="taskList ?? []"
@@ -699,7 +729,7 @@ onConfigReloaded(() => {
           @save="saveTasks"
         />
         <a-alert v-else type="error" show-icon :message="t('appListInvalid')" />
-        <TeamSettings
+        <TeamSettings :panel="panel"
           :key="'teams' + taskScope"
           :instance-idx="nativeMode ? native?.instanceIdx : undefined"
           :disabled="loading || disabled || (nativeMode && !native)"

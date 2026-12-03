@@ -7,9 +7,18 @@ import {
   ScriptRunLimitField,
   SectionCard,
 } from '@auto-mas/ui'
-import { usePanel, type Value } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import type { Value } from '../../shared/types'
+import { createOperationFeedback } from '../../shared/operationFeedback'
 
-const { config, disabled, error, t, save, run, openPage } = usePanel()
+const props = defineProps<{ panel: PluginPanelContext }>()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = createOperationFeedback(panel.notify)
+const { working, error, run } = feedback
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
+const config = panel.values
 
 const game = reactive({
   Enabled: false,
@@ -27,8 +36,8 @@ const limits = reactive({
 })
 
 watch(
-  config,
-  latest => {
+  [config, () => panel.configRevision.value],
+  ([latest]) => {
     const gameFields = latest.Game ?? {}
     const runFields = latest.Run ?? {}
     game.Enabled = Boolean(gameFields.Enabled)
@@ -64,11 +73,17 @@ const accountSwitchHint = computed(() => {
 })
 
 function commitGame(field: string, value: Value) {
-  void run(() => save('Game', field, value))
+  void run(async () => {
+    const result = await panel.saveConfig([{ group: 'Game', field: field, value: value }], 'commit')
+    if (!result.ok) throw new Error(result.message || t('saveFailed'))
+  })
 }
 
 function commitRun(field: string, value: Value) {
-  void run(() => save('Run', field, value))
+  void run(async () => {
+    const result = await panel.saveConfig([{ group: 'Run', field: field, value: value }], 'commit')
+    if (!result.ok) throw new Error(result.message || t('saveFailed'))
+  })
 }
 
 function switchEnabled(value: unknown) {
@@ -102,7 +117,7 @@ function commitAccountSwitch(value: unknown) {
 }
 
 function openSlots() {
-  openPage('slot-manage')
+  panel.openPage('slot-manage')
 }
 </script>
 

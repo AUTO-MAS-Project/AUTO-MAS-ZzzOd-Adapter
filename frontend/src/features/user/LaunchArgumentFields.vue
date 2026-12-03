@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { FieldLabelWithHint } from '@auto-mas/ui'
-import { usePanel } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
 
-defineProps<{ disabled?: boolean }>()
+const props = defineProps<{ panel: PluginPanelContext; disabled?: boolean }>()
 const screenSize = defineModel<string>('screenSize', { required: true })
 const fullScreen = defineModel<string>('fullScreen', { required: true })
 const popupWindow = defineModel<boolean>('popupWindow', { required: true })
@@ -19,7 +20,8 @@ const emit = defineEmits<{
   'save-monitor': [value: string]
   'save-advanced-arguments': [value: string]
 }>()
-const { t } = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
 
 const screenSizeOptions = [
   { label: '1920x1080', value: '1920x1080' },

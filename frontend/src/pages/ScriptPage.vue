@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { DeclarativeGroup, GameBindingBlock } from '@auto-mas/blocks'
 import ScriptPanel from '../features/script/ScriptPanel.vue'
-import { providePanel, type HostPluginPanelContext } from '../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 
-const props = defineProps<{ panel: HostPluginPanelContext }>()
-providePanel(props.panel)
+const props = defineProps<{ panel: PluginPanelContext }>()
+const panel = usePanel(props.panel)
 </script>
 
 <template>
   <div class="zzzod-page">
     <DeclarativeGroup :panel="panel" :groups="['Info']" />
     <GameBindingBlock :panel="panel" />
-    <ScriptPanel />
+    <ScriptPanel :panel="panel" />
   </div>
 </template>

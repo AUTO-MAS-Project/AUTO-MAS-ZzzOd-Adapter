@@ -5,13 +5,22 @@ import {
   DeleteOutlined,
   PlusOutlined,
 } from '@ant-design/icons-vue'
-import { usePanel, type Option, type Value } from '../../shared/bridge'
+import { computed, inject } from 'vue'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import type { Value, Option } from '../../shared/types'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
 import FieldInput from './FieldInput.vue'
 import type { Category, Plan, PlanColumn } from '../../shared/types'
 
-const props = defineProps<{ columns: PlanColumn[]; newItem: Plan; categories: Category[] }>()
+const props = defineProps<{ panel: PluginPanelContext; columns: PlanColumn[]; newItem: Plan; categories: Category[] }>()
 const plans = defineModel<Plan[]>({ required: true })
-const { disabled, t } = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { working } = feedback
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
 
 const categoryOf = (plan: Plan) =>
   props.categories.find(category => category.name === plan.category_name)
@@ -79,7 +88,7 @@ function add() {
     <div v-for="(plan, index) in plans" :key="index" class="zzzod-list-card">
       <a-row :gutter="16">
         <a-col v-for="column in visibleColumns(plan)" :key="column.field" :xs="24" :md="12">
-          <FieldInput
+          <FieldInput :panel="panel"
             :label="column.title"
             :value="(plan[column.field] ?? null) as Value"
             :type="column.type === 'number' ? 'number' : undefined"
