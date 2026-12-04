@@ -2,12 +2,14 @@
 
 from dataclasses import fields
 
-from auto_mas_core import ScriptAdapterPlugin, ScriptEntry, ScriptTypeDecl
+from auto_mas_core import Config, ScriptAdapterPlugin, ScriptEntry, ScriptTypeDecl
 from fastapi import APIRouter
 
 from .api import panel_router, router
+from .api_service import get_service
 from .config import ZzzOdConfig, ZzzOdUserConfig
 from .expander import ZzzOdExpander
+from .removal import ZzzOdRemoval
 from .tools.restore_service import RESTORE_POOLS
 
 _api = APIRouter()
@@ -32,6 +34,7 @@ _user_defaults = (
 
 
 class ZzzOdAdapter(ScriptAdapterPlugin):
+    _removal: ZzzOdRemoval | None = None
     script_type_key = "ZzzOd"
     api_router = _api
     decl = ScriptTypeDecl(
@@ -44,3 +47,17 @@ class ZzzOdAdapter(ScriptAdapterPlugin):
         restore_pools=tuple(RESTORE_POOLS),
         **_user_defaults,
     )
+
+    async def pre_enable(self) -> None:
+        self._removal = ZzzOdRemoval(get_service(Config).context)
+        self._removal.bind()
+
+    async def on_disable(self) -> None:
+        # 宿主先移除配置类型，集合的守卫和提交回调仍可使用这一实例。
+        if self._removal is not None:
+            self._removal.unbind()
+            self._removal = None
+
+    async def on_fail_cleanup(self, during, lifecycle_context, exc) -> None:
+        if Config.ScriptConfig.entry_types.get(ZzzOdConfig.__name__) is not ZzzOdConfig:
+            await self.on_disable()

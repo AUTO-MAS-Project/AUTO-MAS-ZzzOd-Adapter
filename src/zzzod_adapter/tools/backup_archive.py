@@ -794,9 +794,7 @@ def recycle_orphan_slots(
     return [idx for idx in orphans if recycle_slot(root, idx, reason="未绑定任何用户")]
 
 
-def recycle_mas_backups(
-    root: Path, script_id: str, slot_idx: int, *, reason: str
-) -> bool:
+def recycle_mas_backups(root: Path, slot_idx: int, pool: Path, *, reason: str) -> bool:
     """把槽的 MAS 备份池整体归档进回收池后删除原池（幂等）。
 
     mas 池按 ``(脚本, 槽)`` 分桶、没有用户维度，槽被回收后 idx 会分给新账号
@@ -805,18 +803,10 @@ def recycle_mas_backups(
     而不是直接删：不丢历史，仍可从回收池找回。
 
     Returns:
-        是否真的删掉了原池（池不存在、注册表缺失被跳过或归档失败时为 ``False``）。
+        是否完成归档并删掉调用方提供的池。池不存在或归档失败时为 ``False``。
     """
 
-    pool = mas_backup_root(script_id, slot_idx)
     if not pool.is_dir():
-        return False
-    if not _has_native_registry(root):
-        # 与 recycle_slot 同一守卫：注册表缺失时槽目录都没敢收，池也不能搬——
-        # 否则槽原样留着、它的「配置恢复」历史却已被搬走，两条口径不一致
-        logger.warning(
-            f"一条龙注册表不存在，跳过槽 {slot_idx:02d} 的 MAS 备份池回收（{reason}）"
-        )
         return False
     dest_root = recycle_backup_root(root, slot_idx) / "mas-backups"
     try:

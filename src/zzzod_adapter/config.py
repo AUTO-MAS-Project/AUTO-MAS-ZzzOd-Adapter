@@ -19,10 +19,8 @@
 """绝区零一条龙托管和账号配置，沿用原有专项字段。"""
 
 import json
-from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import TYPE_CHECKING, Annotated, Any, Literal
-from uuid import UUID
 
 from auto_mas_core import (
     DeclarativeBlock,
@@ -513,19 +511,3 @@ class ZzzOdConfig(ScriptEntry):
             ),
             RESTORE_POOLS,
         )
-
-    async def prepare_script_removal(self) -> None:
-        from auto_mas_core import Config
-
-        from .api_service import get_service
-
-        await get_service(Config).recovery.prepare_script_removal(self)
-
-    def prepare_user_removal(
-        self, user_id: UUID
-    ) -> Callable[[], Awaitable[None]] | None:
-        from auto_mas_core import Config
-
-        from .api_service import get_service
-
-        return get_service(Config).recovery.prepare_user_removal(self, user_id)
