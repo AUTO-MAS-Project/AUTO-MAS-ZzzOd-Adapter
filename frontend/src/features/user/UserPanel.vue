@@ -665,6 +665,14 @@ function reorderTasks(payload: { tasks: Task[]; expectedOrder: string[] }) {
   const { tasks, expectedOrder } = payload
   const orderedIds = tasks.map(task => task.app_id)
   if (!nativeMode.value) {
+    const currentVisibleOrder = (taskList.value ?? []).map(item => item.app_id)
+    if (
+      currentVisibleOrder.length !== expectedOrder.length ||
+      currentVisibleOrder.some((id, idx) => id !== expectedOrder[idx])
+    ) {
+      taskSyncToken.value++
+      return
+    }
     const allApps = parseSavedAppList()
     if (allApps === null) return
     const existingMap = new Map(allApps.map(item => [item.app_id, item]))

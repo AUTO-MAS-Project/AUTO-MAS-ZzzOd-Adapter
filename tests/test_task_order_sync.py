@@ -372,19 +372,35 @@ async def test_independent_injection_and_empty_applist_materialization(tmp_path)
             "OneDragon": {"AppList": json.dumps(full_apps)},
         },
     )
-    uid_stale = script.users.add(
+    nested_plugin_apps = [
+        {"app_id": "nested_repo_plugin", "enabled": True},
+        {"app_id": "mail", "enabled": False},
+    ]
+    uid_nested_plugin = script.users.add(
         ZzzOdUserConfig,
         payload={
             "Info": {
                 "Base": "independent",
                 "SlotIdx": 1002,
-                "Id": "stale@example.com",
+                "Id": "plugin@example.com",
+                "Password": "secret",
+            },
+            "OneDragon": {"AppList": json.dumps(nested_plugin_apps)},
+        },
+    )
+    uid_all_disabled = script.users.add(
+        ZzzOdUserConfig,
+        payload={
+            "Info": {
+                "Base": "independent",
+                "SlotIdx": 1003,
+                "Id": "disabled@example.com",
                 "Password": "secret",
             },
             "OneDragon": {
                 "AppList": json.dumps(
                     [
-                        {"app_id": "removed_plugin", "enabled": True},
+                        {"app_id": "coffee", "enabled": False},
                         {"app_id": "mail", "enabled": False},
                     ]
                 )
@@ -397,31 +413,38 @@ async def test_independent_injection_and_empty_applist_materialization(tmp_path)
     assert parse_user_apps(user_cfg) == [{"app_id": "mail", "enabled": True}]
     assert parse_user_app_group(user_cfg) == full_apps
 
-    # 验证代理 worker 的多账号收集入口透传完整编排（含禁用项）并写入槽目录，
-    # 同时跳过仅启用了未安装/非默认组应用的账号。
+    # 验证代理 worker 的多账号收集入口透传完整编排（含禁用项）并写入槽目录：
+    # 仅启用静态目录未扫到的原生插件（如 plugins/<repo>/<plugin>）时不应误拦截，
+    # 仅当没有任何 enabled 项时才跳过该账号。
     task = TaskItem()
     await task.activate()
     rid = task.scripts.add(TaskScriptItem, payload={"info": {"script_id": str(sid)}})
     await task.scripts.commit()
     run_script = task.scripts[rid]
     urid = run_script.users.add(TaskUserItem, payload={"info": {"user_id": str(uid)}})
-    urid_stale = run_script.users.add(
-        TaskUserItem, payload={"info": {"user_id": str(uid_stale)}}
+    urid_plugin = run_script.users.add(
+        TaskUserItem, payload={"info": {"user_id": str(uid_nested_plugin)}}
+    )
+    urid_disabled = run_script.users.add(
+        TaskUserItem, payload={"info": {"user_id": str(uid_all_disabled)}}
     )
     await run_script.users.commit()
     user_item = run_script.users[urid]
-    stale_item = run_script.users[urid_stale]
+    plugin_item = run_script.users[urid_plugin]
+    disabled_item = run_script.users[urid_disabled]
     worker = ZzzOdAutoProxyWorker(
         ZzzOdExpander(run_script, script),
         user_item,
         user_cfg,
-        participants=(user_item, stale_item),
+        participants=(user_item, plugin_item, disabled_item),
     )
     worker.script_root_path = root
     collected = await worker._collect_inject_users()
-    assert len(collected) == 1
+    assert len(collected) == 2
     assert collected[0][0] is user_item
     assert collected[0][2] == full_apps
+    assert collected[1][0] is plugin_item
+    assert collected[1][2] == nested_plugin_apps
     worker._inject_user_config(1001, user_cfg, collected[0][2])
     assert read_app_group(slot_dir) == full_apps
 

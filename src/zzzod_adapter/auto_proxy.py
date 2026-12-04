@@ -490,34 +490,10 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         # 白名单解析结果（app_id 集，prepare 经应用目录解析）
         self._futile_app_ids: frozenset[str] = frozenset()
 
-    def _runnable_apps(self, all_apps: list[dict]) -> list[dict]:
-        """按当前默认组目录过滤可运行的启用任务；目录不可读时退回所有启用项。"""
-
-        enabled = [item for item in all_apps if item["enabled"]]
-        if not enabled:
-            return []
-        root = getattr(self, "script_root_path", None)
-        if root is None:
-            raw_root = self.script_config.Info.RootPath
-            root = Path(raw_root) if raw_root is not None else None
-        if root is None:
-            return enabled
-        try:
-            default_ids = {
-                str(item["app_id"])
-                for item in list_app_catalog(root)
-                if item.get("default_group")
-            }
-        except Exception:
-            return enabled
-        if not default_ids:
-            return enabled
-        return [item for item in enabled if item["app_id"] in default_ids]
-
     def _enabled_app_list(self) -> list[dict]:
-        """当前账号在默认一条龙组内可运行的 enabled 项列表。"""
+        """当前账号已启用的任务列表（仅看保存的 enabled，不由静态目录替原生裁决）。"""
 
-        return self._runnable_apps(parse_user_app_group(self.cur_user_config))
+        return parse_user_apps(self.cur_user_config)
 
     def _is_multi_account(self) -> bool:
         """注入模式且账号切换方式为「多实例切换」时走多账号一轮合并运行。"""
@@ -610,7 +586,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
             except ValueError:
                 await user_item.set_state(status="异常")
                 continue
-            if not self._runnable_apps(all_apps):
+            if not any(item["enabled"] for item in all_apps):
                 await user_item.set_state(status="跳过")
                 continue
             candidates.append((user_item, cfg, all_apps))
