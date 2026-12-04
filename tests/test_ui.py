@@ -143,7 +143,10 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
         ("mas", "user"),
         ("onedragon", "script"),
     ]
-    assert ui.nativeSession == "config"
+    assert any(
+        hint["field"] == "edit_native" and hint["editable"]
+        for hint in user._get_ui_hints()["action"]
+    )
     for pool in ui.backupTargets:
         assert (await Config.list_config_backups(script_id, user_id, pool.key))[
             "items"

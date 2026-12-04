@@ -19,7 +19,7 @@
 """ZZZ-OD 配置定位与跨脚本占用校验；配置操作能力由宿主注入。"""
 
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Protocol
 
@@ -100,23 +100,22 @@ class ZzzOdContext:
             RuntimeError: 有同安装的 ZzzOd 脚本处于运行中。
         """
 
+        for script_config in self.install_entries(root):
+            if script_config.is_locked:
+                raise RuntimeError("有正在运行的绝区零一条龙脚本, 请结束后再试")
+
+    def install_entries(self, root: Path) -> Iterator[ZzzOdConfig]:
+        """列出共用同一安装目录及实例槽的托管。"""
         from auto_mas_core.host.utils_common_config import (
             archive as _utils_config_archive,
         )
 
         key = _utils_config_archive.config_root_key(root)
-        for script_config in self.scripts.values():
-            if (
-                not isinstance(script_config, ZzzOdConfig)
-                or not script_config.is_locked
-            ):
-                continue
-            script_root = str(script_config.Info.RootPath or "").strip()
-            if (
-                script_root
-                and _utils_config_archive.config_root_key(script_root) == key
-            ):
-                raise RuntimeError("有正在运行的绝区零一条龙脚本, 请结束后再试")
+        for script in self.scripts.values():
+            if isinstance(script, ZzzOdConfig):
+                path = str(script.Info.RootPath or "").strip()
+                if path and _utils_config_archive.config_root_key(path) == key:
+                    yield script
 
     def user(
         self, script_id: str, user_id: str
