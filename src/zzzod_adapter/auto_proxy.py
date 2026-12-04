@@ -105,6 +105,7 @@ from .tools import (
     launch_args_patch,
     list_app_catalog,
     list_instances,
+    normalize_app_group_entries,
     read_game_account,
     read_native_after_done,
     restore_instance,
@@ -254,8 +255,8 @@ def _failures_all_futile(
     )
 
 
-def parse_user_apps(user_config: ZzzOdUserConfig) -> list[dict]:
-    """解析用户配置的一条龙任务编排（JSON），返回 enabled 项列表。
+def parse_user_app_group(user_config: ZzzOdUserConfig) -> list[dict]:
+    """解析用户配置的一条龙完整任务编排（JSON），保留未启用项与原顺序。
 
     Raises:
         ValueError: AppList 不是合法 JSON 或结构异常。
@@ -267,7 +268,17 @@ def parse_user_apps(user_config: ZzzOdUserConfig) -> list[dict]:
         raise ValueError("一条龙任务编排数据异常, 请重新编辑任务配置") from e
     if not isinstance(raw, list):
         raise ValueError("一条龙任务编排数据异常, 请重新编辑任务配置")
-    return [item for item in raw if isinstance(item, dict) and item.get("enabled")]
+    return normalize_app_group_entries(raw)
+
+
+def parse_user_apps(user_config: ZzzOdUserConfig) -> list[dict]:
+    """解析用户配置的一条龙任务编排（JSON），返回 enabled 项列表。
+
+    Raises:
+        ValueError: AppList 不是合法 JSON 或结构异常。
+    """
+
+    return [item for item in parse_user_app_group(user_config) if item["enabled"]]
 
 
 def inject_user_fields(
@@ -480,7 +491,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         self._futile_app_ids: frozenset[str] = frozenset()
 
     def _enabled_app_list(self) -> list[dict]:
-        """当前账号的一条龙任务编排 enabled 项列表。"""
+        """当前账号已启用的任务列表（仅看保存的 enabled，不由静态目录替原生裁决）。"""
 
         return parse_user_apps(self.cur_user_config)
 
@@ -571,14 +582,14 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 await user_item.set_state(status="跳过")
                 continue
             try:
-                apps = parse_user_apps(cfg)
+                all_apps = parse_user_app_group(cfg)
             except ValueError:
                 await user_item.set_state(status="异常")
                 continue
-            if not apps:
+            if not any(item["enabled"] for item in all_apps):
                 await user_item.set_state(status="跳过")
                 continue
-            candidates.append((user_item, cfg, apps))
+            candidates.append((user_item, cfg, all_apps))
 
         if len(candidates) > 1:
             # 多账号一轮需要槽间切换，账密不全的用户必然拖死整轮，先行剔除
@@ -930,7 +941,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                     (
                         self.cur_user_item,
                         self.cur_user_config,
-                        self._enabled_app_list(),
+                        parse_user_app_group(self.cur_user_config),
                     )
                 ]
             await self._prepare_injection(inject_users)
