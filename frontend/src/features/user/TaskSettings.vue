@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, computed, onBeforeUnmount, ref, watch } from 'vue'
+import { inject, computed, ref, watch } from 'vue'
 import { SettingOutlined } from '@ant-design/icons-vue'
 import { AppModal } from '@auto-mas/ui'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
@@ -9,7 +9,6 @@ import { zzzodRequests } from '../../shared/zzzodRequests'
 import type { Value } from '../../shared/types'
 import { selectPopupProps } from '../../shared/selectProps'
 import PlanList from './PlanList.vue'
-import { taskSettingsSavesKey } from './taskSettingsSaves'
 import type { Category, Plan, Task, TaskConfigField } from '../../shared/types'
 
 const props = defineProps<{ panel: PluginPanelContext; task: Task; instanceIdx?: number; disabled: boolean }>()
@@ -18,11 +17,8 @@ const panel = usePanel(props.panel)
 const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
 const feedback = inject(operationFeedbackKey)
 if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
-const { report } = feedback
+const { report, run } = feedback
 const { get, post } = zzzodRequests(panel)
-const taskSaves = inject(taskSettingsSavesKey)
-if (!taskSaves) throw new Error('Missing ZZZ-OD task settings save queue')
-const { change: saveEdit, flush, unsaved: unsavedValues } = taskSaves
 
 const target = () => ({ appId: props.task.app_id, instanceIdx: props.instanceIdx })
 
@@ -30,6 +26,7 @@ const fields = ref<TaskConfigField[]>()
 const categories = ref<Category[]>([])
 const loading = ref(false)
 const submitting = ref(false)
+const selectDropdownOpen = ref(false)
 
 const planField = computed(() => fields.value?.find(field => field.type === 'plan_list'))
 const otherFields = computed(() => fields.value?.filter(field => field.type !== 'plan_list') ?? [])
@@ -46,9 +43,9 @@ const popoverOpen = computed(() => open.value && !!fields.value && !planField.va
 
 watch(open, async (active, _, onCleanup) => {
   if (!active) {
-    flushEdits()
     fields.value = undefined
     loading.value = false
+    selectDropdownOpen.value = false
     return
   }
 
@@ -57,8 +54,6 @@ watch(open, async (active, _, onCleanup) => {
   loading.value = true
   try {
     const selected = target()
-    await flush(selected)
-    if (!current) return
     const { fields: loaded } = await get<{ fields: TaskConfigField[] }>('app-config', selected)
     if (!current) return
     if (loaded.some(field => field.type === 'plan_list')) {
@@ -67,11 +62,6 @@ watch(open, async (active, _, onCleanup) => {
       })
       if (!current) return
       categories.value = options.trainCategories
-    } else {
-      const unsaved = unsavedValues(selected)
-      for (const field of loaded) {
-        if (unsaved && Object.hasOwn(unsaved, field.field)) field.value = unsaved[field.field]
-      }
     }
     fields.value = loaded
   } catch (cause) {
@@ -83,42 +73,31 @@ watch(open, async (active, _, onCleanup) => {
   }
 })
 
-const flushEdits = () => { void flush(target()) }
-
-onBeforeUnmount(flushEdits)
-
 function setFieldValue(field: TaskConfigField, value: Value) {
-  if (field.value === value) return
+  if (submitting.value || field.value === value) return
   if (field.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) return
   field.value = value
-  if (planField.value) return
-
-  saveEdit(target(), field.field, value, field.type === 'number')
 }
 
 function changePopover(active: boolean) {
-  if (planField.value || (active && (props.disabled || loading.value))) return
-  if (!active) flushEdits()
+  if (planField.value || submitting.value || (!active && selectDropdownOpen.value) || (active && (props.disabled || loading.value))) return
   open.value = active
 }
 
 async function submit() {
-  if (!fields.value || props.disabled || submitting.value) return
+  const draft = fields.value
+  if (!draft || props.disabled || submitting.value) return
   submitting.value = true
   try {
-    const values = Object.fromEntries(fields.value.map(field => [
-      field.field,
-      field.type === 'plan_list' ? planDraft.value.map(({ __key, ...plan }) => plan) : field.value,
-    ]))
-    await post('app-config/save', {
-      appId: props.task.app_id,
-      instanceIdx: props.instanceIdx,
-      values,
+    await run(async () => {
+      const values = Object.fromEntries(draft.map(field => [
+        field.field,
+        field.type === 'plan_list' ? planDraft.value.map(({ __key, ...plan }) => plan) : field.value,
+      ]))
+      await post('app-config/save', { ...target(), values })
+      open.value = false
+      panel.notify('success', t('taskConfigSaved'))
     })
-    open.value = false
-    panel.notify('success', t('taskConfigSaved'))
-  } catch (cause) {
-    report(cause)
   } finally {
     submitting.value = false
   }
@@ -136,7 +115,7 @@ async function submit() {
             size="small"
             :checked="field.value === true"
             :aria-label="field.title"
-            :disabled="disabled"
+            :disabled="disabled || submitting"
             @change="(value: unknown) => setFieldValue(field, Boolean(value))"
           />
           <a-input-number
@@ -145,9 +124,8 @@ async function submit() {
             class="zzzod-task-number"
             :value="field.value as number"
             :aria-label="field.title"
-            :disabled="disabled"
+            :disabled="disabled || submitting"
             @change="(value: number | null) => setFieldValue(field, value)"
-            @blur="flushEdits"
           />
           <a-select
             v-bind="selectPopupProps"
@@ -157,9 +135,24 @@ async function submit() {
             :value="field.value == null ? undefined : String(field.value)"
             :options="field.options"
             :aria-label="field.title"
-            :disabled="disabled"
+            :disabled="disabled || submitting"
+            @dropdown-visible-change="(visible: boolean) => { selectDropdownOpen = visible }"
             @change="(value: unknown) => setFieldValue(field, String(value))"
           />
+        </div>
+        <div class="zzzod-task-actions">
+          <a-button size="small" :disabled="submitting" @click="changePopover(false)">
+            {{ t('cancel') }}
+          </a-button>
+          <a-button
+            size="small"
+            type="primary"
+            :disabled="disabled && !submitting"
+            :loading="submitting"
+            @click="submit"
+          >
+            {{ t('save') }}
+          </a-button>
         </div>
       </div>
     </template>
@@ -243,6 +236,12 @@ async function submit() {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.zzzod-task-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .zzzod-task-number {

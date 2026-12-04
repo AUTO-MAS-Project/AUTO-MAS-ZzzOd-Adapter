@@ -225,8 +225,6 @@
   "plugins.zzzod_adapter.panel.startupWait": "启动等待时间（秒）",
   "plugins.zzzod_adapter.panel.startupWaitHint": "启动游戏后等待多久再开始任务。",
   "plugins.zzzod_adapter.panel.taskConfigSaved": "任务配置已保存",
-  "plugins.zzzod_adapter.panel.taskConfigSaving": "正在保存任务配置…",
-  "plugins.zzzod_adapter.panel.taskConfigLeaveUnsaved": "部分任务配置保存失败。继续离开将放弃未保存的修改。",
   "plugins.zzzod_adapter.panel.taskEnabledSummary": "已启用 {count} 项",
   "plugins.zzzod_adapter.panel.taskNativeHint": "打开一条龙界面进行高级设置",
   "plugins.zzzod_adapter.panel.taskPlanHint": "计划按顺序执行；每行已运行次数由一条龙记录。",
