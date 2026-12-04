@@ -241,5 +241,13 @@
   "plugins.zzzod_adapter.panel.predefinedTeamsHint": "The same 20 teams as the OneDragon team page: team names must match the in-game teams; related tasks match teams by name and apply the bound battle config and members.",
   "plugins.zzzod_adapter.panel.sortTasksHint": "Move enabled tasks before disabled ones (keeping their relative order) and write back",
   "plugins.zzzod_adapter.panel.saveSettings": "Save settings",
-  "plugins.zzzod_adapter.panel.openNativeConfigHint": "Open OneDragon to switch between and edit native instances. Changes are saved directly to OneDragon."
+  "plugins.zzzod_adapter.panel.openNativeConfigHint": "Open OneDragon to switch between and edit native instances. Changes are saved directly to OneDragon.",
+  "plugins.zzzod_adapter.scripts.type.ZzzOd": "ZZZ-OD",
+  "plugins.zzzod_adapter.scripts.create.typeDesc.ZzzOd": "Zenless Zone Zero OneDragon · daily automation with instance management",
+  "plugins.zzzod_adapter.edit.zzzodRegionCn": "CN",
+  "plugins.zzzod_adapter.edit.zzzodRegionCnB": "CN (Bilibili)",
+  "plugins.zzzod_adapter.edit.zzzodRegionUs": "US",
+  "plugins.zzzod_adapter.edit.zzzodRegionEu": "EU",
+  "plugins.zzzod_adapter.edit.zzzodRegionAsia": "Asia",
+  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "TW/HK/MO"
 }

@@ -241,5 +241,13 @@
   "plugins.zzzod_adapter.panel.predefinedTeamsHint": "一条龍の編成ページと同じ20の編成です。編成名はゲーム内の編成と一致させる必要があります。関連タスクの実行時に名前で編成を照合し、バインドされた編成案とメンバーを適用します。",
   "plugins.zzzod_adapter.panel.sortTasksHint": "有効なタスクを無効なタスクより前に並べ（それぞれ元の相対順序を維持）、書き戻します",
   "plugins.zzzod_adapter.panel.saveSettings": "設定を保存",
-  "plugins.zzzod_adapter.panel.openNativeConfigHint": "一条龍の画面を開き、ネイティブインスタンスを切り替えたり編集したりできます。変更は一条龍に直接保存されます。"
+  "plugins.zzzod_adapter.panel.openNativeConfigHint": "一条龍の画面を開き、ネイティブインスタンスを切り替えたり編集したりできます。変更は一条龍に直接保存されます。",
+  "plugins.zzzod_adapter.scripts.type.ZzzOd": "ZZZ-OD スクリプト",
+  "plugins.zzzod_adapter.scripts.create.typeDesc.ZzzOd": "ゼンレスゾーンゼロ一条龍 · デイリー自動化とアカウント管理",
+  "plugins.zzzod_adapter.edit.zzzodRegionCn": "中国サーバー",
+  "plugins.zzzod_adapter.edit.zzzodRegionCnB": "bilibiliサーバー",
+  "plugins.zzzod_adapter.edit.zzzodRegionUs": "北米サーバー",
+  "plugins.zzzod_adapter.edit.zzzodRegionEu": "欧州サーバー",
+  "plugins.zzzod_adapter.edit.zzzodRegionAsia": "アジアサーバー",
+  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "台湾・香港・マカオサーバー"
 }

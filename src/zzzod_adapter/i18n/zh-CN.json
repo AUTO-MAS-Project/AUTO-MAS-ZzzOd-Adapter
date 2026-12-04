@@ -241,5 +241,13 @@
   "plugins.zzzod_adapter.panel.predefinedTeamsHint": "与一条龙编队页一致的 20 个编队：编队名称需与游戏内编队一致，相关任务运行时按名称匹配编队并套用绑定的配队方案与成员。",
   "plugins.zzzod_adapter.panel.sortTasksHint": "启用任务排到未启用任务之前（各自保持原有相对顺序）并写回",
   "plugins.zzzod_adapter.panel.saveSettings": "保存设置",
-  "plugins.zzzod_adapter.panel.openNativeConfigHint": "打开一条龙原生界面，可在其中切换和编辑原生实例。修改直接保存到一条龙。"
+  "plugins.zzzod_adapter.panel.openNativeConfigHint": "打开一条龙原生界面，可在其中切换和编辑原生实例。修改直接保存到一条龙。",
+  "plugins.zzzod_adapter.scripts.type.ZzzOd": "ZZZ-OD脚本",
+  "plugins.zzzod_adapter.scripts.create.typeDesc.ZzzOd": "绝区零一条龙 · 自动每日与账号管理",
+  "plugins.zzzod_adapter.edit.zzzodRegionCn": "国服",
+  "plugins.zzzod_adapter.edit.zzzodRegionCnB": "B服",
+  "plugins.zzzod_adapter.edit.zzzodRegionUs": "美服",
+  "plugins.zzzod_adapter.edit.zzzodRegionEu": "欧服",
+  "plugins.zzzod_adapter.edit.zzzodRegionAsia": "亚服",
+  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "港澳台服"
 }
