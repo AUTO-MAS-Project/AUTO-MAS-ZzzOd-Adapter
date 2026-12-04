@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, provide, ref, watch } from 'vue'
+import { computed, getCurrentInstance, onScopeDispose, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { QuestionCircleOutlined, SettingOutlined } from '@ant-design/icons-vue'
 import { BasicInfoBlock, ConfigSourceBlock, NotifyBlock, ScriptHooksBlock } from '@auto-mas/blocks'
@@ -21,6 +21,7 @@ import InstanceManager from './InstanceManager.vue'
 import LaunchArgumentFields from './LaunchArgumentFields.vue'
 import NativeAccountSection from './NativeAccountSection.vue'
 import TaskBoard from './TaskBoard.vue'
+import { createTaskSettingsSaves, taskSettingsSavesKey } from './taskSettingsSaves'
 import TeamSettings from './TeamSettings.vue'
 import UserGame from './UserGame.vue'
 
@@ -37,10 +38,43 @@ const t = (key: string, params?: Record<string, string | number>) => translatePa
 const feedback = createOperationFeedback(panel.notify)
 provide(operationFeedbackKey, feedback)
 const { working, error, run, report } = feedback
-const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
+const leaving = ref(false)
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value || leaving.value)
 const config = panel.values
 const revision = panel.configRevision
 const { userInstallation, get, post } = zzzodRequests(panel)
+const taskSaves = createTaskSettingsSaves(
+  ({ target, values }) => post('app-config/save', { ...target, values }),
+  report,
+)
+provide(taskSettingsSavesKey, taskSaves)
+const { saving: savingTaskSettings } = taskSaves
+
+// Vue Router exposes the installed router on the public component instance.
+// A resolve guard also covers route updates that replace the account panel.
+type RouterInstance = {
+  $router?: { beforeResolve: (guard: () => Promise<boolean>) => () => void }
+}
+const router = (getCurrentInstance()?.proxy as RouterInstance | null | undefined)?.$router
+let pendingLeave: Promise<boolean> | undefined
+const removeLeaveGuard = router?.beforeResolve(() => {
+  leaving.value = true
+  pendingLeave ??= taskSaves.flushAll()
+    .then(async saved => saved || (await panel.confirm({
+      message: t('taskConfigLeaveUnsaved'),
+      danger: true,
+    })).confirmed)
+    .catch(cause => {
+      report(cause)
+      return false
+    })
+    .finally(() => {
+      leaving.value = false
+      pendingLeave = undefined
+    })
+  return pendingLeave
+})
+onScopeDispose(() => removeLeaveGuard?.())
 
 const scriptRoot = ref('')
 let refreshVersion = 0
@@ -742,6 +776,7 @@ onScopeDispose(
           @save="saveTasks"
         />
         <a-alert v-else type="error" show-icon :message="t('appListInvalid')" />
+        <a-alert v-if="savingTaskSettings" type="info" show-icon role="status" :message="t('taskConfigSaving')" />
         <TeamSettings
           :panel="panel"
           v-if="!nativeMode || native"

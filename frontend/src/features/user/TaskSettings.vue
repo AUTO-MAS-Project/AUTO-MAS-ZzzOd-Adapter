@@ -9,6 +9,7 @@ import { zzzodRequests } from '../../shared/zzzodRequests'
 import type { Value } from '../../shared/types'
 import { selectPopupProps } from '../../shared/selectProps'
 import PlanList from './PlanList.vue'
+import { taskSettingsSavesKey } from './taskSettingsSaves'
 import type { Category, Plan, Task, TaskConfigField } from '../../shared/types'
 
 const props = defineProps<{ panel: PluginPanelContext; task: Task; instanceIdx?: number; disabled: boolean }>()
@@ -19,14 +20,16 @@ const feedback = inject(operationFeedbackKey)
 if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
 const { report } = feedback
 const { get, post } = zzzodRequests(panel)
+const taskSaves = inject(taskSettingsSavesKey)
+if (!taskSaves) throw new Error('Missing ZZZ-OD task settings save queue')
+const { change: saveEdit, flush, unsaved: unsavedValues } = taskSaves
+
+const target = () => ({ appId: props.task.app_id, instanceIdx: props.instanceIdx })
 
 const fields = ref<TaskConfigField[]>()
 const categories = ref<Category[]>([])
 const loading = ref(false)
 const submitting = ref(false)
-const pendingNumbers = new Map<string, number>()
-let numberTimer: ReturnType<typeof setTimeout> | undefined
-let saves = Promise.resolve()
 
 const planField = computed(() => fields.value?.find(field => field.type === 'plan_list'))
 const otherFields = computed(() => fields.value?.filter(field => field.type !== 'plan_list') ?? [])
@@ -43,7 +46,7 @@ const popoverOpen = computed(() => open.value && !!fields.value && !planField.va
 
 watch(open, async (active, _, onCleanup) => {
   if (!active) {
-    flushNumbers()
+    flushEdits()
     fields.value = undefined
     loading.value = false
     return
@@ -53,12 +56,10 @@ watch(open, async (active, _, onCleanup) => {
   onCleanup(() => { current = false })
   loading.value = true
   try {
-    await saves
+    const selected = target()
+    await flush(selected)
     if (!current) return
-    const { fields: loaded } = await get<{ fields: TaskConfigField[] }>('app-config', {
-      appId: props.task.app_id,
-      instanceIdx: props.instanceIdx,
-    })
+    const { fields: loaded } = await get<{ fields: TaskConfigField[] }>('app-config', selected)
     if (!current) return
     if (loaded.some(field => field.type === 'plan_list')) {
       const options = await get<{ trainCategories: Category[] }>('options', {
@@ -66,6 +67,11 @@ watch(open, async (active, _, onCleanup) => {
       })
       if (!current) return
       categories.value = options.trainCategories
+    } else {
+      const unsaved = unsavedValues(selected)
+      for (const field of loaded) {
+        if (unsaved && Object.hasOwn(unsaved, field.field)) field.value = unsaved[field.field]
+      }
     }
     fields.value = loaded
   } catch (cause) {
@@ -77,22 +83,9 @@ watch(open, async (active, _, onCleanup) => {
   }
 })
 
-function enqueue(values: Record<string, Value>) {
-  // Capture the target before a mode change or instance switch unmounts the editor.
-  const target = { appId: props.task.app_id, instanceIdx: props.instanceIdx }
-  saves = saves
-    .then(async () => { await post('app-config/save', { ...target, values }) })
-    .catch(report)
-}
+const flushEdits = () => { void flush(target()) }
 
-function flushNumbers() {
-  clearTimeout(numberTimer)
-  if (!pendingNumbers.size) return
-  enqueue(Object.fromEntries(pendingNumbers))
-  pendingNumbers.clear()
-}
-
-onBeforeUnmount(flushNumbers)
+onBeforeUnmount(flushEdits)
 
 function setFieldValue(field: TaskConfigField, value: Value) {
   if (field.value === value) return
@@ -100,17 +93,12 @@ function setFieldValue(field: TaskConfigField, value: Value) {
   field.value = value
   if (planField.value) return
 
-  if (typeof value === 'number' && field.type === 'number') {
-    pendingNumbers.set(field.field, value)
-    clearTimeout(numberTimer)
-    numberTimer = setTimeout(flushNumbers, 350)
-    return
-  }
-  enqueue({ [field.field]: value })
+  saveEdit(target(), field.field, value, field.type === 'number')
 }
 
 function changePopover(active: boolean) {
   if (planField.value || (active && (props.disabled || loading.value))) return
+  if (!active) flushEdits()
   open.value = active
 }
 
@@ -159,7 +147,7 @@ async function submit() {
             :aria-label="field.title"
             :disabled="disabled"
             @change="(value: number | null) => setFieldValue(field, value)"
-            @blur="flushNumbers"
+            @blur="flushEdits"
           />
           <a-select
             v-bind="selectPopupProps"

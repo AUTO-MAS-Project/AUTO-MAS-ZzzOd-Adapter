@@ -225,6 +225,8 @@
   "plugins.zzzod_adapter.panel.startupWait": "起動後の待機時間（秒）",
   "plugins.zzzod_adapter.panel.startupWaitHint": "ゲーム起動後、タスクを始めるまで待つ時間です。",
   "plugins.zzzod_adapter.panel.taskConfigSaved": "タスク設定を保存しました",
+  "plugins.zzzod_adapter.panel.taskConfigSaving": "タスク設定を保存しています…",
+  "plugins.zzzod_adapter.panel.taskConfigLeaveUnsaved": "一部のタスク設定を保存できませんでした。このページを離れると、未保存の変更は破棄されます。",
   "plugins.zzzod_adapter.panel.taskEnabledSummary": "{count} 件有効",
   "plugins.zzzod_adapter.panel.taskNativeHint": "詳細設定を行うために一条龍を開く",
   "plugins.zzzod_adapter.panel.taskPlanHint": "計画は順に実行されます。各行の実行回数は一条龍が記録します。",

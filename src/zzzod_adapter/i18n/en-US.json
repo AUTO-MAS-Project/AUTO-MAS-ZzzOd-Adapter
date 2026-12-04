@@ -225,6 +225,8 @@
   "plugins.zzzod_adapter.panel.startupWait": "Startup wait (seconds)",
   "plugins.zzzod_adapter.panel.startupWaitHint": "How long to wait after launching the game before the run starts.",
   "plugins.zzzod_adapter.panel.taskConfigSaved": "Task config saved",
+  "plugins.zzzod_adapter.panel.taskConfigSaving": "Saving task settings…",
+  "plugins.zzzod_adapter.panel.taskConfigLeaveUnsaved": "Some task settings could not be saved. Leaving will discard unsaved changes.",
   "plugins.zzzod_adapter.panel.taskEnabledSummary": "{count} enabled",
   "plugins.zzzod_adapter.panel.taskNativeHint": "Open OneDragon for advanced settings",
   "plugins.zzzod_adapter.panel.taskPlanHint": "Plans run in order; the run count per row is tracked by OneDragon.",
