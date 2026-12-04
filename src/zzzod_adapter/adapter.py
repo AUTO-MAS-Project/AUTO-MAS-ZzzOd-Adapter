@@ -1,6 +1,7 @@
 """将插件配置、执行器和专项路由注册到 MAS。"""
 
 from dataclasses import fields
+from typing import Literal
 
 from auto_mas_core import Config, ScriptAdapterPlugin, ScriptEntry, ScriptTypeDecl
 from fastapi import APIRouter
@@ -18,7 +19,9 @@ _api.include_router(router, prefix="/api/plugin/zzzod_adapter", include_in_schem
 _api.include_router(panel_router, prefix="/api/plugin/zzzod_adapter")
 
 
-def _desktop_session_reason(_config: ScriptEntry, elevated: bool):
+def _desktop_session_reason(
+    _config: ScriptEntry, elevated: bool
+) -> Literal["admin_required"] | None:
     return None if elevated else "admin_required"
 
 

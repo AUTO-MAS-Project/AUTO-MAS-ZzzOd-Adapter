@@ -5,9 +5,9 @@ import {
   DeleteOutlined,
   PlusOutlined,
 } from '@ant-design/icons-vue'
-import { usePanel, type Value } from './bridge'
+import { usePanel, type Option, type Value } from '../../shared/bridge'
 import FieldInput from './FieldInput.vue'
-import type { Category, Plan, PlanColumn } from './TaskSettings.vue'
+import type { Category, Plan, PlanColumn } from '../../shared/types'
 
 const props = defineProps<{ columns: PlanColumn[]; newItem: Plan; categories: Category[] }>()
 const plans = defineModel<Plan[]>({ required: true })
@@ -18,7 +18,7 @@ const categoryOf = (plan: Plan) =>
 const missionTypeOf = (plan: Plan) =>
   categoryOf(plan)?.mission_types.find(type => type.name === plan.mission_type_name)
 
-function optionsFor(column: PlanColumn, plan: Plan) {
+function optionsFor(column: PlanColumn, plan: Plan): Option[] | undefined {
   if (column.type !== 'cascade') return column.options
   if (column.field === 'mission_type_name') {
     return (categoryOf(plan)?.mission_types ?? []).map(item => ({
@@ -51,8 +51,9 @@ function visibleColumns(plan: Plan) {
 
 function update(plan: Plan, field: string, value: Value) {
   plan[field] = value
-  if (field === 'category_name')
+  if (field === 'category_name') {
     plan.mission_type_name = categoryOf(plan)?.mission_types[0]?.name ?? ''
+  }
   if (field === 'category_name' || field === 'mission_type_name') {
     plan.mission_name = missionTypeOf(plan)?.missions[0]?.name ?? null
   }
@@ -67,6 +68,10 @@ function move(from: number, to: number) {
 function remove(index: number) {
   plans.value = plans.value.filter((_, item) => item !== index)
 }
+
+function add() {
+  plans.value = [...plans.value, { ...props.newItem, run_times: 0 }]
+}
 </script>
 
 <template>
@@ -76,9 +81,10 @@ function remove(index: number) {
         <a-col v-for="column in visibleColumns(plan)" :key="column.field" :xs="24" :md="12">
           <FieldInput
             :label="column.title"
-            :value="plan[column.field] ?? null"
+            :value="(plan[column.field] ?? null) as Value"
             :type="column.type === 'number' ? 'number' : undefined"
             :options="optionsFor(column, plan)"
+            :disabled="disabled"
             @change="update(plan, column.field, $event)"
           />
         </a-col>
@@ -111,12 +117,7 @@ function remove(index: number) {
       </div>
     </div>
 
-    <a-button
-      type="dashed"
-      block
-      :disabled="disabled"
-      @click="plans = [...plans, { ...newItem, run_times: 0 }]"
-    >
+    <a-button type="dashed" block :disabled="disabled" @click="add">
       <template #icon><PlusOutlined /></template>
       {{ t('planAdd') }}
     </a-button>

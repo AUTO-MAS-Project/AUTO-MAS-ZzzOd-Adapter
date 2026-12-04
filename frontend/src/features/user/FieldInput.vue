@@ -2,10 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import { FolderOpenOutlined } from '@ant-design/icons-vue'
 import { SwitchTile } from '@auto-mas/ui'
-import { usePanel, type Option, type Value } from './bridge'
+import { usePanel, type Option, type Value } from '../../shared/bridge'
 
 const props = defineProps<{
-  label: string
+  label?: string
   value: Value
   options?: Option[]
   type?: 'text' | 'number' | 'password'
@@ -15,6 +15,7 @@ const props = defineProps<{
   disabled?: boolean
   error?: string
   placeholder?: string
+  hint?: string
 }>()
 const emit = defineEmits<{ change: [value: Value]; browse: [] }>()
 
@@ -32,6 +33,12 @@ watch(
   }
 )
 
+const selectValue = computed(() => {
+  const current = String(props.value ?? '')
+  if (current === '' && !props.options?.some(option => option.value === '')) return undefined
+  return current
+})
+
 const selectOptions = computed(() => {
   if (!props.options) return []
   const current = String(props.value ?? '')
@@ -41,22 +48,12 @@ const selectOptions = computed(() => {
   return props.options
 })
 
-const selectValue = computed(() => {
-  const current = String(props.value ?? '')
-  if (current === '' && !props.options?.some(option => option.value === '')) return undefined
-  return current
-})
-
 function emitChange(next: Value) {
   if (next !== props.value) emit('change', next)
 }
 
 function commitText() {
   emitChange(textDraft.value)
-}
-
-function handleTextChange(event: Event) {
-  if (event.type === 'click') commitText()
 }
 
 function commitNumber() {
@@ -76,15 +73,16 @@ function commitNumber() {
 <template>
   <div v-if="typeof value === 'boolean'" class="zzzod-switch-item">
     <SwitchTile
-      :title="label"
+      :title="label ?? ''"
       :checked="value"
       :disabled="isDisabled"
-      @change="(checked: boolean) => emitChange(checked)"
+      @update:checked="emitChange"
     />
+    <span v-if="hint" class="zzzod-control-hint">{{ hint }}</span>
   </div>
 
   <a-form-item v-else :validate-status="error ? 'error' : undefined" :help="error">
-    <template #label>
+    <template v-if="label" #label>
       <span class="zzzod-form-label">{{ label }}</span>
     </template>
 
@@ -108,16 +106,10 @@ function commitNumber() {
         :placeholder="placeholder"
         :disabled="isDisabled"
         allow-clear
-        @change="handleTextChange"
         @blur="commitText"
         @press-enter="commitText"
       />
-      <a-button
-        size="large"
-        class="zzzod-path-btn"
-        :disabled="isDisabled"
-        @click="emit('browse')"
-      >
+      <a-button size="large" class="zzzod-path-btn" :disabled="isDisabled" @click="emit('browse')">
         <template #icon><FolderOpenOutlined /></template>
         {{ t('browse') }}
       </a-button>
@@ -152,9 +144,10 @@ function commitNumber() {
       :placeholder="placeholder"
       :disabled="isDisabled"
       allow-clear
-      @change="handleTextChange"
       @blur="commitText"
       @press-enter="commitText"
     />
+
+    <span v-if="hint" class="zzzod-control-hint">{{ hint }}</span>
   </a-form-item>
 </template>

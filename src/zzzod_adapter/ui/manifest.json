@@ -14,7 +14,30 @@
         "panelApi": 2,
         "styles": ["user.css"]
       }
+    },
+    "slot-manage": {
+      "web": {
+        "entry": "slot-manage.js",
+        "panelApi": 2,
+        "styles": ["slot-manage.css"]
+      }
     }
   },
-  "bindings": []
+  "bindings": [
+    {
+      "surface": "script",
+      "scriptType": "ZzzOd",
+      "page": "script"
+    },
+    {
+      "surface": "user",
+      "scriptType": "ZzzOd",
+      "page": "user"
+    },
+    {
+      "surface": "extra",
+      "scriptType": "ZzzOd",
+      "page": "slot-manage"
+    }
+  ]
 }

@@ -1,0 +1,314 @@
+@import './zzzodFormControls.css';
+@import './zzzodSectionHeader.css';
+@import './zzzodTaskCapsule.css';
+
+.zzzod-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.zzzod-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.zzzod-panel .ant-form-item {
+  margin-bottom: 16px;
+}
+
+/* 对齐 v5.10.0-beta.1：避免 SectionCard 默认 12px 压扁 large 控件与多选标签 */
+.zzzod-panel :is(.ant-select-lg, .ant-input-lg, .ant-input-number-lg, .ant-btn-lg),
+.zzzod-modal-body :is(.ant-select-lg, .ant-input-lg, .ant-input-number-lg, .ant-btn-lg) {
+  font-size: 14px;
+}
+
+.zzzod-panel .ant-input-number-lg,
+.zzzod-modal-body .ant-input-number-lg {
+  border-radius: 8px;
+}
+
+.zzzod-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.zzzod-page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ant-color-text-heading);
+}
+
+.zzzod-page-desc {
+  margin: 0 0 8px;
+  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.zzzod-section-desc {
+  margin: 0 0 12px;
+  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.zzzod-switch-item {
+  margin-bottom: 16px;
+}
+
+.zzzod-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.zzzod-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.zzzod-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.zzzod-import-row,
+.zzzod-add-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.zzzod-import-row .ant-select,
+.zzzod-add-row .ant-input-affix-wrapper,
+.zzzod-add-row .ant-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.zzzod-scroll-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 26rem;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.zzzod-list-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-bg-container);
+}
+
+.zzzod-list-card .ant-form-item:last-child,
+.zzzod-list-card .zzzod-switch-item:last-child {
+  margin-bottom: 0;
+}
+
+.zzzod-list-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.zzzod-list-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zzzod-list-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  overflow-wrap: anywhere;
+}
+
+.zzzod-muted {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
+.zzzod-sub-section {
+  margin-top: 12px;
+}
+
+.zzzod-section-subtitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.zzzod-plan-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.zzzod-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 65vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.zzzod-modal-body .ant-form-item {
+  margin-bottom: 14px;
+}
+
+.zzzod-modal-hint {
+  margin: 0 0 12px;
+  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.zzzod-warning-text {
+  display: block;
+  margin-top: 8px;
+  color: var(--ant-color-warning);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.zzzod-tab-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.zzzod-instance-manage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.zzzod-instance-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-fill-quaternary);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.zzzod-instance-row:hover {
+  background: var(--ant-color-fill-tertiary);
+}
+
+.zzzod-instance-row.is-selected {
+  border-color: var(--ant-color-primary);
+}
+
+.zzzod-instance-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.zzzod-instance-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.zzzod-instance-tag-set {
+  cursor: pointer;
+  color: var(--ant-color-text-tertiary);
+  background: var(--ant-color-fill-tertiary);
+  border-color: transparent;
+}
+
+.zzzod-instance-tag-set:hover {
+  color: var(--ant-color-primary);
+  background: var(--ant-color-primary-bg);
+}
+
+.zzzod-instance-ops {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.zzzod-instance-switch-label {
+  color: var(--ant-color-text-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.zzzod-native-save-row {
+  display: flex;
+  justify-content: flex-start;
+  margin: 4px 0 16px;
+}
+
+.zzzod-slot-page {
+  gap: 12px;
+}
+
+.zzzod-slot-conflict {
+  margin-left: 4px;
+}
+
+.zzzod-restore-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.zzzod-restore-target {
+  width: 100%;
+}
+
+.zzzod-account-switch-option {
+  padding: 2px 0;
+}
+
+@media (max-width: 768px) {
+  .zzzod-instance-row {
+    align-items: flex-start;
+  }
+}
