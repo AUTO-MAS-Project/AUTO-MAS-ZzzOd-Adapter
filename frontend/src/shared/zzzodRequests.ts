@@ -1,11 +1,16 @@
 import type { PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from './panelLabels'
 
 export function zzzodRequests(panel: PluginPanelContext) {
   async function request<T>(method: string, path: string, body?: object): Promise<T> {
     const result = await panel.request<T>(method, path, body)
     if (!result.ok || (result.data?.code !== undefined && result.data.code !== 200)) {
       const message = result.data?.message || result.data?.detail
-      throw new Error(typeof message === 'string' ? message : `HTTP ${result.status}`)
+      throw new Error(
+        typeof message === 'string'
+          ? message
+          : translatePanelLabel(panel, 'requestFailed', { status: result.status })
+      )
     }
     return result.data
   }

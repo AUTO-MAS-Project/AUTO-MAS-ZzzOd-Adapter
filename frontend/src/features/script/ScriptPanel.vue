@@ -1,24 +1,88 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
-import { QuestionCircleOutlined } from '@ant-design/icons-vue'
+import { computed, provide, reactive, ref, watch } from 'vue'
+import { AppstoreOutlined, ControlOutlined, ThunderboltOutlined } from '@ant-design/icons-vue'
+import { GameBindingBlock } from '@auto-mas/blocks'
 import {
   FieldLabelWithHint,
+  PathPickerField,
   ScriptHardTimeoutField,
   ScriptRunLimitField,
   SectionCard,
+  SwitchTile,
 } from '@auto-mas/ui'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
 import { translatePanelLabel } from '../../shared/panelLabels'
-import type { Value } from '../../shared/types'
-import { createOperationFeedback } from '../../shared/operationFeedback'
+import { selectPopupProps } from '../../shared/selectProps'
+import type { Launchers, Value } from '../../shared/types'
+import { zzzodRequests } from '../../shared/zzzodRequests'
+import SlotManager from '../slot/SlotManager.vue'
 
 const props = defineProps<{ panel: PluginPanelContext }>()
 const panel = usePanel(props.panel)
 const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
 const feedback = createOperationFeedback(panel.notify)
+provide(operationFeedbackKey, feedback)
 const { working, error, run } = feedback
 const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
 const config = panel.values
+const { get } = zzzodRequests(panel)
+const isSetup = computed(() => panel.target.kind === 'setup')
+const fieldError = (group: string, field: string) => panel.fieldErrors.value[`${group}.${field}`]
+const name = ref('')
+const rootPath = computed(() => String(config.value.Info?.RootPath ?? ''))
+const runCollapsed = ref(isSetup.value)
+const launcherStatus = ref<'checking' | 'available' | 'missing' | 'check'>('check')
+
+watch(
+  () => config.value.Info?.Name,
+  value => {
+    name.value = String(value ?? '')
+  },
+  { immediate: true }
+)
+
+watch(
+  [rootPath, isSetup],
+  async ([path, setup], _, onCleanup) => {
+    launcherStatus.value = 'check'
+    if (!path || path === '.' || setup) return
+
+    let stale = false
+    onCleanup(() => {
+      stale = true
+    })
+    launcherStatus.value = 'checking'
+    try {
+      const launchers = await get<Launchers>('launchers')
+      if (!stale) {
+        launcherStatus.value =
+          launchers.original_available || launchers.integrated_available ? 'available' : 'missing'
+      }
+    } catch {
+      if (!stale) launcherStatus.value = 'check'
+    }
+  },
+  { immediate: true }
+)
+
+async function saveField(group: string, field: string, value: Value) {
+  const result = await panel.saveConfig([{ group, field, value }], isSetup.value ? 'draft' : 'commit')
+  if (!result.ok) throw new Error(result.message || t('saveFailed'))
+}
+
+function commitName() {
+  if (name.value === String(config.value.Info?.Name ?? '')) return
+  void run(() => saveField('Info', 'Name', name.value))
+}
+
+function selectRootPath() {
+  void run(async () => {
+    const { code, path } = await panel.pickPath({ mode: 'folder' })
+    if (code) throw new Error(t('pickerUnavailable'))
+    if (path && path !== rootPath.value) await saveField('Info', 'RootPath', path)
+  })
+}
 
 const game = reactive({
   Enabled: false,
@@ -55,50 +119,17 @@ watch(
 )
 
 const accountSwitchOptions = computed(() => [
-  { label: t('accountSwitchSingle'), value: '单实例切换' },
-  { label: t('accountSwitchMulti'), value: '多实例切换' },
-  { label: t('accountSwitchMas'), value: 'MAS切换', disabled: true },
+  { label: t('accountSwitchSingle'), value: '单实例切换', hint: t('accountSwitchSingleHint') },
+  { label: t('accountSwitchMulti'), value: '多实例切换', hint: t('accountSwitchMultiHint') },
+  { label: t('accountSwitchMas'), value: 'MAS切换', hint: t('accountSwitchMasHint'), disabled: true },
 ])
 
-const accountSwitchHint = computed(() => {
-  const hints: Record<string, string> = {
-    单实例切换: t('accountSwitchSingleHint'),
-    多实例切换: t('accountSwitchMultiHint'),
-    MAS切换: t('accountSwitchMasHint'),
-  }
-  return (
-    hints[game.AccountSwitch] ??
-    t('accountSwitch16x9ArgHint', { p0: '-screen-width 1920 -screen-height 1080' })
-  )
-})
-
 function commitGame(field: string, value: Value) {
-  void run(async () => {
-    const result = await panel.saveConfig([{ group: 'Game', field: field, value: value }], 'commit')
-    if (!result.ok) throw new Error(result.message || t('saveFailed'))
-  })
+  void run(() => saveField('Game', field, value))
 }
 
 function commitRun(field: string, value: Value) {
-  void run(async () => {
-    const result = await panel.saveConfig([{ group: 'Run', field: field, value: value }], 'commit')
-    if (!result.ok) throw new Error(result.message || t('saveFailed'))
-  })
-}
-
-function switchEnabled(value: unknown) {
-  game.Enabled = Boolean(value)
-  commitGame('Enabled', game.Enabled)
-}
-
-function switchLaunchBeforeTask(value: unknown) {
-  game.LaunchBeforeTask = Boolean(value)
-  commitGame('LaunchBeforeTask', game.LaunchBeforeTask)
-}
-
-function switchCloseOnFinish(value: unknown) {
-  game.CloseOnFinish = Boolean(value)
-  commitGame('CloseOnFinish', game.CloseOnFinish)
+  void run(() => saveField('Run', field, value))
 }
 
 function commitArguments() {
@@ -116,57 +147,77 @@ function commitAccountSwitch(value: unknown) {
   commitGame('AccountSwitch', game.AccountSwitch)
 }
 
-function openSlots() {
-  panel.openPage('slot-manage')
-}
 </script>
 
 <template>
   <a-form layout="vertical" class="zzzod-panel">
     <a-alert v-if="error" type="error" show-icon closable :message="error" @close="error = ''" />
 
-    <SectionCard variant="plain" :title="t('gameConfiguration')">
+    <SectionCard :title="t('basicInfo')" :icon="AppstoreOutlined">
+      <a-row :gutter="24">
+        <a-col :xs="24" :md="12">
+          <a-form-item
+            :label="t('scriptName')"
+            :help="fieldError('Info', 'Name')"
+            :validate-status="fieldError('Info', 'Name') ? 'error' : undefined"
+          >
+            <a-input v-model:value="name" size="large" :disabled="disabled" @blur="commitName" />
+          </a-form-item>
+        </a-col>
+        <a-col :xs="24" :md="12">
+          <a-form-item
+            :help="fieldError('Info', 'RootPath')"
+            :validate-status="fieldError('Info', 'RootPath') ? 'error' : undefined"
+          >
+            <template #label>
+              <FieldLabelWithHint
+                :text="t('installDirectory')"
+                :hint="t('installDirectoryHint')"
+                variant="form"
+              />
+            </template>
+            <PathPickerField
+              :model-value="rootPath"
+              mode="folder"
+              :placeholder="t('installDirectoryHint')"
+              :pick-label="t('pickDirectory')"
+              :disabled="disabled"
+              @pick="selectRootPath"
+            />
+            <span v-if="rootPath && rootPath !== '.'" class="zzzod-control-hint" role="status">
+              {{ t(`launcherProbe.${launcherStatus}`) }}
+            </span>
+          </a-form-item>
+        </a-col>
+      </a-row>
+    </SectionCard>
+
+    <GameBindingBlock :panel="panel" />
+
+    <SectionCard :title="t('gameConfiguration')" :icon="ControlOutlined">
       <a-row :gutter="24">
         <a-col :xs="24" :md="12">
           <a-form-item>
             <template #label>
-              <FieldLabelWithHint
-                :text="t('enableGameConfiguration')"
-                :hint="t('enableGameConfigurationHint')"
-                variant="form"
-              />
+              <FieldLabelWithHint :text="t('accountSwitch')" :hint="t('accountSwitchHint')" variant="form" />
             </template>
             <a-select
-              :value="game.Enabled"
-              size="large"
+              v-bind="selectPopupProps"
               style="width: 100%"
+              :value="game.AccountSwitch"
+              :options="accountSwitchOptions"
               :disabled="disabled"
-              @change="switchEnabled"
+              @change="commitAccountSwitch"
             >
-              <a-select-option :value="true">{{ t('yes') }}</a-select-option>
-              <a-select-option :value="false">{{ t('no') }}</a-select-option>
+              <template #option="{ label, hint }">
+                <a-tooltip :title="hint" placement="right" :mouse-enter-delay="0.3">
+                  <div>{{ label }}</div>
+                </a-tooltip>
+              </template>
             </a-select>
-          </a-form-item>
-        </a-col>
-        <a-col :xs="24" :md="12">
-          <a-form-item>
-            <template #label>
-              <FieldLabelWithHint
-                :text="t('launchGameBeforeTask')"
-                :hint="t('launchBeforeTaskHint')"
-                variant="form"
-              />
-            </template>
-            <a-select
-              :value="game.LaunchBeforeTask"
-              size="large"
-              style="width: 100%"
-              :disabled="disabled || !game.Enabled"
-              @change="switchLaunchBeforeTask"
-            >
-              <a-select-option :value="true">{{ t('yes') }}</a-select-option>
-              <a-select-option :value="false">{{ t('no') }}</a-select-option>
-            </a-select>
+            <span class="zzzod-control-hint">
+              {{ t('accountSwitch16x9ArgHint', { p0: '-screen-width 1920 -screen-height 1080' }) }}
+            </span>
           </a-form-item>
         </a-col>
       </a-row>
@@ -214,54 +265,43 @@ function openSlots() {
         </a-col>
       </a-row>
 
-      <a-row :gutter="24">
+      <a-row :gutter="[24, 12]">
         <a-col :xs="24" :md="12">
-          <a-form-item>
-            <template #label>
-              <FieldLabelWithHint
-                :text="t('closeGameOnFinish')"
-                :hint="t('closeGameOnFinishHint')"
-                variant="form"
-              />
-            </template>
-            <a-select
-              :value="game.CloseOnFinish"
-              size="large"
-              style="width: 100%"
-              :disabled="disabled"
-              @change="switchCloseOnFinish"
-            >
-              <a-select-option :value="true">{{ t('yes') }}</a-select-option>
-              <a-select-option :value="false">{{ t('no') }}</a-select-option>
-            </a-select>
-          </a-form-item>
+          <SwitchTile
+            v-model:checked="game.Enabled"
+            :title="t('enableGameConfiguration')"
+            :description="t('enableGameConfigurationHint')"
+            :disabled="disabled"
+            @change="commitGame('Enabled', $event)"
+          />
         </a-col>
         <a-col :xs="24" :md="12">
-          <a-form-item>
-            <template #label>
-              <FieldLabelWithHint
-                :text="t('accountSwitch')"
-                :hint="t('accountSwitchHint')"
-                variant="form"
-              />
-            </template>
-            <a-select
-              :value="game.AccountSwitch"
-              :options="accountSwitchOptions"
-              size="large"
-              style="width: 100%"
-              :disabled="disabled"
-              @change="commitAccountSwitch"
-            />
-            <span class="zzzod-control-hint">{{ accountSwitchHint }}</span>
-          </a-form-item>
+          <SwitchTile
+            v-model:checked="game.LaunchBeforeTask"
+            :title="t('launchGameBeforeTask')"
+            :description="t('launchBeforeTaskHint')"
+            :disabled="disabled || !game.Enabled"
+            @change="commitGame('LaunchBeforeTask', $event)"
+          />
+        </a-col>
+        <a-col :xs="24" :md="12">
+          <SwitchTile
+            v-model:checked="game.CloseOnFinish"
+            :title="t('closeGameOnFinish')"
+            :description="t('closeGameOnFinishHint')"
+            :disabled="disabled"
+            @change="commitGame('CloseOnFinish', $event)"
+          />
         </a-col>
       </a-row>
-
-      <p class="zzzod-section-desc">{{ t('sharedGamePathHint') }}</p>
     </SectionCard>
 
-    <SectionCard variant="plain" :title="t('runConfiguration')">
+    <SectionCard
+      v-model:collapsed="runCollapsed"
+      :title="t('runConfiguration')"
+      :icon="ThunderboltOutlined"
+      :collapsible="isSetup"
+    >
       <ScriptHardTimeoutField
         v-model:value="limits.HardTimeLimit"
         @save="commitRun('HardTimeLimit', limits.HardTimeLimit)"
@@ -300,16 +340,15 @@ function openSlots() {
       </a-row>
     </SectionCard>
 
-    <SectionCard variant="plain" :title="t('slotsManage')">
-      <div class="zzzod-board-heading">
-        <p class="zzzod-section-desc">{{ t('slotsManageDesc') }}</p>
-        <a-tooltip :title="t('slotsManageHint')">
-          <QuestionCircleOutlined class="zzzod-help-icon" />
-        </a-tooltip>
-      </div>
-      <a-button type="primary" ghost size="large" :disabled="disabled" @click="openSlots">
-        {{ t('slotsManageOpen') }}
-      </a-button>
-    </SectionCard>
+    <SlotManager v-if="!isSetup" :panel="panel" />
   </a-form>
 </template>
+
+<style scoped>
+.zzzod-control-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+</style>

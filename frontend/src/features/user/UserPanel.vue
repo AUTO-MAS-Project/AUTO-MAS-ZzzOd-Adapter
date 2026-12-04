@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, provide, ref, watch } from 'vue'
-import { ImportOutlined, QuestionCircleOutlined } from '@ant-design/icons-vue'
+import { useI18n } from 'vue-i18n'
+import { QuestionCircleOutlined, SettingOutlined } from '@ant-design/icons-vue'
 import { BasicInfoBlock, ConfigSourceBlock, NotifyBlock, ScriptHooksBlock } from '@auto-mas/blocks'
 import { FieldLabelWithHint, NoData, SectionCard } from '@auto-mas/ui'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
@@ -8,6 +9,7 @@ import { translatePanelLabel } from '../../shared/panelLabels'
 import type { Value, Option } from '../../shared/types'
 import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
 import { zzzodRequests } from '../../shared/zzzodRequests'
+import { selectPopupProps } from '../../shared/selectProps'
 import type {
   CatalogItem,
   Instance,
@@ -23,8 +25,14 @@ import TeamSettings from './TeamSettings.vue'
 import UserGame from './UserGame.vue'
 
 const props = defineProps<{ panel: PluginPanelContext }>()
-
 const panel = usePanel(props.panel)
+const { t: hostT } = useI18n()
+const openConfigLabel = computed(() =>
+  hostT('core.edit.openConfigWindow', {
+    script: panel.scriptType?.value || panel.mount.pluginName,
+  })
+)
+
 const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
 const feedback = createOperationFeedback(panel.notify)
 provide(operationFeedbackKey, feedback)
@@ -79,6 +87,15 @@ const configModeOptions = computed(() => [
 const configModeAlert = computed(() =>
   nativeMode.value ? t('configSourceDirectAlert') : t('configSourceUserAlert')
 )
+const taskDescription = computed(() => {
+  const labels = {
+    openConfig: openConfigLabel.value,
+    management: hostT('core.edit.configurationManagement'),
+  }
+  return nativeMode.value
+    ? t('directTasksDesc', labels)
+    : t('oneDragonDesc', { ...labels, actions: hostT('core.edit.configSourceActions') })
+})
 const instanceOptions = computed<Option[]>(() =>
   instances.value.map(item => ({
     label: `${String(item.idx).padStart(2, '0')} - ${item.name}`,
@@ -101,11 +118,6 @@ const instanceRunOptions = computed(() => [
   { value: '仅运行当前', label: t('instanceRunCurrent') },
   { value: '全部实例', label: t('instanceRunAll') },
 ])
-const pushLogModeOptions = computed(() => [
-  { value: '关闭', label: t('pushLogModeOff') },
-  { value: '逐条', label: t('pushLogModeEach') },
-  { value: '汇总', label: t('pushLogModeSummary') },
-])
 const launchersUsable = computed(() => ({
   smart: Boolean(launchers.value?.original_available || launchers.value?.integrated_available),
   original: Boolean(launchers.value?.original_available),
@@ -116,19 +128,19 @@ const launcherOptions = computed(() => [
     label: t('launcherAuto'),
     value: '自动',
     disabled: !launchersUsable.value.smart,
-    title: t('launcherAutoHint'),
+    hint: t('launcherAutoHint'),
   },
   {
     label: t('launcherOriginal'),
     value: '原始',
     disabled: !launchersUsable.value.original,
-    title: t('launcherOriginalHint'),
+    hint: t('launcherOriginalHint'),
   },
   {
     label: t('launcherIntegrated'),
     value: '集成',
     disabled: !launchersUsable.value.integrated,
-    title: t('launcherIntegratedHint'),
+    hint: t('launcherIntegratedHint'),
   },
 ])
 const launchArgs = computed(() => native.value?.launchArgs ?? null)
@@ -423,13 +435,6 @@ function saveAfterDone(next: unknown) {
   })
 }
 
-function savePushLogMode(next: unknown) {
-  void run(async () => {
-    const result = await panel.saveConfig([{ group: 'Notify', field: 'PushLogMode', value: String(next ?? '') }], 'commit')
-    if (!result.ok) throw new Error(result.message || t('saveFailed'))
-  })
-}
-
 function saveInstanceRunMode(next: unknown) {
   const value = String(next ?? '')
   void run(async () => {
@@ -497,7 +502,7 @@ onScopeDispose(
       <ConfigSourceBlock
         :panel="panel"
         embedded
-        :show-actions="false"
+        :show-actions="true"
         :show-quick-config="false"
         :options="configModeOptions"
         :alert-message="configModeAlert"
@@ -505,6 +510,20 @@ onScopeDispose(
       />
 
       <template v-if="hasRoot">
+        <a-form-item v-if="nativeMode">
+          <a-tooltip :title="t('openNativeConfigHint')">
+            <a-button
+              type="primary"
+              ghost
+              :disabled="disabled || loading || nativeLoading || panel.nativeSessionActive?.value"
+              :loading="panel.nativeSessionLoading?.value"
+              @click="panel.startNativeSession?.()"
+            >
+              <template #icon><SettingOutlined /></template>
+              {{ openConfigLabel }}
+            </a-button>
+          </a-tooltip>
+        </a-form-item>
         <a-row :gutter="24">
           <a-col v-if="nativeMode" :xs="24" :md="12">
             <a-form-item>
@@ -516,6 +535,7 @@ onScopeDispose(
                 />
               </template>
               <a-select
+                v-bind="selectPopupProps"
                 :value="native?.instanceRun ?? '全部实例'"
                 :options="instanceRunOptions"
                 size="large"
@@ -534,9 +554,11 @@ onScopeDispose(
                   variant="form"
                 />
               </template>
-              <div class="zzzod-import-row">
+              <a-space-compact block size="large">
                 <a-select
+                  v-bind="selectPopupProps"
                   v-model:value="importIdx"
+                  class="zzzod-import-select"
                   :options="importOptions"
                   size="large"
                   :placeholder="t('importPlaceholder')"
@@ -550,10 +572,9 @@ onScopeDispose(
                   :disabled="disabled || importIdx === undefined"
                   @click="importConfig"
                 >
-                  <template #icon><ImportOutlined /></template>
                   {{ t('import') }}
                 </a-button>
-              </div>
+              </a-space-compact>
             </a-form-item>
           </a-col>
           <a-col :xs="24" :md="12">
@@ -562,6 +583,7 @@ onScopeDispose(
                 <span class="zzzod-form-label">{{ t('launcherMode') }}</span>
               </template>
               <a-select
+                v-bind="selectPopupProps"
                 :value="String(config.Info?.LauncherMode ?? '自动')"
                 size="large"
                 style="width: 100%"
@@ -569,7 +591,13 @@ onScopeDispose(
                 :disabled="disabled"
                 :options="launcherOptions"
                 @change="saveLauncherMode"
-              />
+              >
+                <template #option="{ label, hint }">
+                  <a-tooltip :title="hint">
+                    <span class="zzzod-launcher-option">{{ label }}</span>
+                  </a-tooltip>
+                </template>
+              </a-select>
             </a-form-item>
           </a-col>
         </a-row>
@@ -594,6 +622,7 @@ onScopeDispose(
                   />
                 </template>
                 <a-select
+                  v-bind="selectPopupProps"
                   :value="selectedInstanceValue"
                   :options="instanceOptions"
                   size="large"
@@ -630,6 +659,7 @@ onScopeDispose(
                 <FieldLabelWithHint :text="t('afterDone')" :hint="t('afterDoneHint')" variant="form" />
               </template>
               <a-select
+                v-bind="selectPopupProps"
                 :value="afterDoneValue"
                 :options="afterDoneOptions"
                 size="large"
@@ -637,25 +667,6 @@ onScopeDispose(
                 :loading="nativeLoading"
                 :disabled="disabled"
                 @change="saveAfterDone"
-              />
-            </a-form-item>
-          </a-col>
-          <a-col :xs="24" :md="12">
-            <a-form-item>
-              <template #label>
-                <FieldLabelWithHint
-                  :text="t('pushLogMode')"
-                  :hint="t('pushLogModeHint')"
-                  variant="form"
-                />
-              </template>
-              <a-select
-                :value="String(config.Notify?.PushLogMode ?? '汇总')"
-                :options="pushLogModeOptions"
-                size="large"
-                style="width: 100%"
-                :disabled="disabled"
-                @change="savePushLogMode"
               />
             </a-form-item>
           </a-col>
@@ -719,21 +730,24 @@ onScopeDispose(
         </a-collapse>
       </SectionCard>
 
-      <SectionCard variant="plain" :title="t('runConfiguration')">
+      <SectionCard variant="plain">
         <a-alert v-if="reloadHint" type="info" show-icon :message="t('importReload')" />
         <TaskBoard :panel="panel"
           v-if="taskList"
           :key="'tasks' + taskScope"
-          :tasks="taskList ?? []"
+          :tasks="taskList"
+          :description="taskDescription"
           :instance-idx="native?.instanceIdx"
           :disabled="loading || disabled"
           @save="saveTasks"
         />
         <a-alert v-else type="error" show-icon :message="t('appListInvalid')" />
-        <TeamSettings :panel="panel"
+        <TeamSettings
+          :panel="panel"
+          v-if="!nativeMode || native"
           :key="'teams' + taskScope"
           :instance-idx="nativeMode ? native?.instanceIdx : undefined"
-          :disabled="loading || disabled || (nativeMode && !native)"
+          :disabled="loading || disabled"
         />
       </SectionCard>
     </a-form>

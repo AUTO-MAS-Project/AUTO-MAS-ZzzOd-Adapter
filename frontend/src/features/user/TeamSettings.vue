@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { inject, computed, onMounted, ref, watch } from 'vue'
-import { ReloadOutlined, SaveOutlined } from '@ant-design/icons-vue'
-import { SectionCard } from '@auto-mas/ui'
+import { selectPopupProps } from '../../shared/selectProps'
+import { inject, computed, ref, watch } from 'vue'
+import { CaretRightOutlined, QuestionCircleOutlined } from '@ant-design/icons-vue'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import { translatePanelLabel } from '../../shared/panelLabels'
 import type { Option } from '../../shared/types'
 import { operationFeedbackKey } from '../../shared/operationFeedback'
 import { zzzodRequests } from '../../shared/zzzodRequests'
-import FieldInput from './FieldInput.vue'
 import type { TeamConfig } from '../../shared/types'
 
 const props = defineProps<{ panel: PluginPanelContext; instanceIdx?: number; disabled?: boolean }>()
@@ -63,10 +62,6 @@ watch(
   }
 )
 
-onMounted(() => {
-  if (!collapsed.value) void run(reload)
-})
-
 function save() {
   void run(async () => {
     if (!data.value) return
@@ -83,63 +78,192 @@ function save() {
 </script>
 
 <template>
-  <SectionCard
-    variant="sub"
-    :title="t('predefinedTeams')"
-    collapsible
-    v-model:collapsed="collapsed"
-    class="zzzod-sub-section"
-  >
-    <div class="zzzod-toolbar">
-      <a-button size="small" :loading="working" :disabled="isDisabled" @click="run(reload)">
-        <template #icon><ReloadOutlined /></template>
-        {{ t('slotsRefresh') }}
-      </a-button>
+  <div class="predefined-teams">
+    <div class="teams-header">
+      <button
+        type="button"
+        class="teams-toggle"
+        :aria-expanded="!collapsed"
+        :disabled="collapsed && isDisabled"
+        @click="collapsed = !collapsed"
+      >
+        <CaretRightOutlined class="teams-caret" :class="{ expanded: !collapsed }" />
+        <span class="teams-title">{{ t('predefinedTeams') }}</span>
+      </button>
+      <a-tooltip :title="t('predefinedTeamsHint')">
+        <QuestionCircleOutlined class="teams-help" />
+      </a-tooltip>
       <a-button
-        type="primary"
+        v-if="!collapsed"
         size="small"
-        :disabled="isDisabled || !dirty"
+        type="primary"
+        class="teams-save"
         :loading="working"
+        :disabled="isDisabled || !dirty"
         @click="save"
       >
-        <template #icon><SaveOutlined /></template>
         {{ t('teamsSaveButton') }}
       </a-button>
     </div>
 
-    <div v-if="data" class="zzzod-scroll-list">
-      <div v-for="team in data.teams" :key="team.idx" class="zzzod-list-card">
-        <a-row :gutter="16">
-          <a-col :xs="24" :md="12">
-            <FieldInput :panel="panel"
-              :label="`${team.idx + 1} · ${t('teamName')}`"
-              :value="team.name"
+    <a-spin v-if="!collapsed" :spinning="working && !data">
+      <div v-if="data" class="team-list">
+        <div v-for="team in data.teams" :key="team.idx" class="team-block">
+          <div class="team-row-top">
+            <span class="team-idx">{{ team.idx + 1 }}</span>
+            <a-input
+              v-model:value="team.name"
+              :placeholder="t('teamName')"
+              :aria-label="t('teamName')"
               :disabled="isDisabled"
-              @change="team.name = String($event)"
+              class="team-name-input"
             />
-          </a-col>
-          <a-col :xs="24" :md="12">
-            <FieldInput :panel="panel"
-              :label="t('teamBattleConfig')"
-              :value="team.autoBattle"
+            <span class="team-field-label">{{ t('teamBattleConfig') }}</span>
+            <a-select
+              v-bind="selectPopupProps"
+              v-model:value="team.autoBattle"
               :options="data.autoBattle"
+              :aria-label="t('teamBattleConfig')"
               :disabled="isDisabled"
-              @change="team.autoBattle = String($event)"
+              class="team-auto-select"
+              show-search
+              option-filter-prop="label"
             />
-          </a-col>
-        </a-row>
-        <a-row :gutter="16">
-          <a-col v-for="(agent, index) in team.agents" :key="index" :xs="24" :md="8">
-            <FieldInput :panel="panel"
-              :label="t('teamAgent', { count: index + 1 })"
-              :value="agent"
+          </div>
+          <div class="team-row-agents">
+            <a-select
+              v-bind="selectPopupProps"
+              v-for="(_, index) in team.agents"
+              :key="index"
+              v-model:value="team.agents[index]"
               :options="agents"
+              :aria-label="t('teamAgent', { count: index + 1 })"
               :disabled="isDisabled"
-              @change="team.agents[index] = String($event)"
+              class="team-agent-select"
+              show-search
+              option-filter-prop="label"
             />
-          </a-col>
-        </a-row>
+          </div>
+        </div>
       </div>
-    </div>
-  </SectionCard>
+    </a-spin>
+  </div>
 </template>
+
+<style scoped>
+/* 任务配置卡底部折叠区块 */
+.predefined-teams {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ant-color-border-secondary);
+}
+
+.teams-header,
+.teams-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.teams-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.teams-toggle:disabled {
+  cursor: not-allowed;
+}
+
+.teams-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ant-color-text);
+}
+
+.teams-caret {
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+  transition: transform 0.2s;
+}
+
+.teams-caret.expanded {
+  transform: rotate(90deg);
+}
+
+.teams-help {
+  color: var(--ant-color-text-tertiary);
+  font-size: 13px;
+}
+
+/* 保存按钮：手动保存（编辑不即时落盘） */
+.teams-save {
+  margin-left: auto;
+}
+
+/* 一行两个编队块 */
+.team-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.team-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-fill-quaternary);
+}
+
+.team-row-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.team-row-agents {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.team-row-agents .team-agent-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.team-idx {
+  min-width: 22px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ant-color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.team-name-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.team-field-label {
+  font-size: 13px;
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.team-auto-select {
+  width: clamp(90px, 35%, 170px);
+  flex-shrink: 0;
+}
+@media (max-width: 1100px) {
+  .team-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

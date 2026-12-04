@@ -1,6 +1,7 @@
 """实例收尾还原原生配置，但不能回滚本轮产生的未知进度文件。"""
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,6 +12,39 @@ from zzzod_adapter.auto_proxy import Publisher, ZzzOdAutoProxyWorker
 from zzzod_adapter.config import ZzzOdConfig, ZzzOdUserConfig
 from zzzod_adapter.expander import ZzzOdExpander
 from zzzod_adapter.tools import zzz_od_config as records
+
+
+@pytest.mark.parametrize("source", ["bound", "unbound", "stub"])
+def test_user_field_patch_prefers_bound_game_path(monkeypatch, tmp_path, source):
+    legacy_path = tmp_path / "legacy" / "ZenlessZoneZero.exe"
+    bound_path = tmp_path / "bound" / "ZenlessZoneZero.exe"
+    user = SimpleNamespace(
+        Info=SimpleNamespace(Id="", Password=""),
+        Game=SimpleNamespace(
+            GamePath=legacy_path,
+            GameRegion="",
+            GameLanguage="",
+            BilibiliAccountName="",
+            Platform="",
+            UseCustomWinTitle=False,
+            CustomWinTitle="",
+        ),
+    )
+    if source != "stub":
+        user.game = SimpleNamespace(game_id="-")
+
+    def executable_path(owner):
+        assert owner is user
+        assert source != "stub"
+        return bound_path if source == "bound" else None
+
+    monkeypatch.setattr(records, "client_executable_path", executable_path)
+
+    patch = records.user_field_patch(user)
+    records.write_game_account(tmp_path, patch)
+    assert records.read_game_account(tmp_path)["game_path"] == str(
+        bound_path if source == "bound" else legacy_path
+    )
 
 
 @pytest.mark.asyncio

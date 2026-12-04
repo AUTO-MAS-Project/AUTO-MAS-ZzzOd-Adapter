@@ -6,7 +6,7 @@ import { build } from 'vite'
 const outDir = resolve(import.meta.dirname, '../src/zzzod_adapter/ui')
 
 // 清理旧的 HTML 与 assets 产物
-for (const legacy of ['script.html', 'user.html', 'assets']) {
+for (const legacy of ['script.html', 'user.html', 'assets', 'slot-manage.js', 'slot-manage.css']) {
   rmSync(resolve(outDir, legacy), { recursive: true, force: true })
 }
 
@@ -18,6 +18,7 @@ const globals = {
   '@auto-mas/host': '__AUTO_MAS_HOST__.host',
   '@auto-mas/ui': '__AUTO_MAS_HOST__.ui',
   '@auto-mas/blocks': '__AUTO_MAS_HOST__.blocks',
+  '@auto-mas/controls': '__AUTO_MAS_HOST__.controls',
   vuedraggable: '__AUTO_MAS_HOST__.vuedraggable',
   dayjs: '__AUTO_MAS_HOST__.dayjs',
 }
@@ -26,7 +27,6 @@ const external = Object.keys(globals)
 const entries = [
   { name: 'script', entry: resolve(import.meta.dirname, 'src/entries/script.ts') },
   { name: 'user', entry: resolve(import.meta.dirname, 'src/entries/user.ts') },
-  { name: 'slot-manage', entry: resolve(import.meta.dirname, 'src/entries/slot-manage.ts') },
 ]
 
 for (const { name, entry } of entries) {
