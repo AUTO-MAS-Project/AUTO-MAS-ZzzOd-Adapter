@@ -57,8 +57,8 @@ logger = get_logger("ZZZ-OD 脚本设置")
 class _GuiSession(ModeWorker):
     """共享打开和恢复逻辑，专用 worker 声明不同的公开调度模式。"""
 
-    def __init__(self, expander, user, config):
-        super().__init__(expander, user, config)
+    def __init__(self, expander, user, config, *, device=None):
+        super().__init__(expander, user, config, device=device)
         self.cur_user_config = config
         self.view_only = self.mode == TaskMode.SCRIPT_VIEW
         self._session_slot = None

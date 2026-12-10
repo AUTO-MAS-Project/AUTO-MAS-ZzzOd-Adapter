@@ -424,9 +424,16 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
     # zzz-od 启动器/一行龙本体仍继续运行
 
     def __init__(
-        self, expander, user, config, *, participants=None, defer_shutdown=None
+        self,
+        expander,
+        user,
+        config,
+        *,
+        device=None,
+        participants=None,
+        defer_shutdown=None,
     ):
-        super().__init__(expander, user, config)
+        super().__init__(expander, user, config, device=device)
         self.script_config = expander.script_config
         self._account_configs = self.script_config.users
         self._task_users = tuple(participants) if participants is not None else (user,)
@@ -830,12 +837,21 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
     async def prepare(self) -> None:
         if self._skip_reason:
             return
+        if (
+            self.script_config.Game.Enabled
+            and (
+                self.script_config.Game.LaunchBeforeTask
+                or self.script_config.Game.CloseOnFinish
+            )
+            and self.device is None
+        ):
+            raise ValueError("账号未选择游戏设备，请配置独立设备或继承托管设备")
         # 启动器是引导式进程（自更新/接力时会更换进程实例）：跟踪的旧进程退出
         # 时按目标信息改绑后继实例，避免把接力误判成一条龙运行结束、提前收尾
         self.launcher_process_manager = ProcessManager(reseek_target=True)
         # 「启用游戏配置 + 任务前启动游戏」时由 MAS 拉起游戏本体（对齐 ok-nte）
         self.game_process_manager = (
-            ClientProcess()
+            ClientProcess(device=self.device)
             if self.script_config.Game.Enabled
             and self.script_config.Game.LaunchBeforeTask
             else None
@@ -2030,7 +2046,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
     async def _kill_game_process(self) -> None:
         """由当前游戏票据结束所选安装的客户端。"""
         try:
-            await ClientProcess().kill()
+            await ClientProcess(device=self.device).kill()
         except Exception as error:
             logger.opt(exception=True).warning(f"关闭游戏进程失败: {error}")
             await self._push_dispatch_log(f"关闭游戏失败: {error}")

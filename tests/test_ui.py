@@ -8,6 +8,10 @@ from shutil import copy2, copytree
 from zipfile import ZipFile
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+import zzzod_adapter
 from app.api import plugin_router
 from app.api._config_editors import config_editor_context
 from app.api.scripts import router as scripts_router
@@ -19,10 +23,6 @@ from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
 from app.plugin.types import PluginState
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
-
-import zzzod_adapter
 from zzzod_adapter.adapter import ZzzOdAdapter
 from zzzod_adapter.config import ZzzOdConfig
 
@@ -143,7 +143,10 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
         ("mas", "user"),
         ("onedragon", "script"),
     ]
-    assert ui.nativeSession == "config"
+    assert any(
+        hint["field"] == "edit_native" and hint["editable"]
+        for hint in user._get_ui_hints()["action"]
+    )
     for pool in ui.backupTargets:
         assert (await Config.list_config_backups(script_id, user_id, pool.key))[
             "items"

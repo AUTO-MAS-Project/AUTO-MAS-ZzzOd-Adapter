@@ -22,11 +22,7 @@ import asyncio
 import json
 import shutil
 import uuid
-from collections.abc import Awaitable, Callable
-from functools import partial
-from typing import cast
 
-from auto_mas_core.host.config import ConfigEntry
 from auto_mas_core.host.utils import constants as _utils_constants
 from auto_mas_core.host.utils import get_logger
 from auto_mas_core.host.utils import io as _utils_io
@@ -41,40 +37,6 @@ logger = get_logger("配置管理")
 class ZzzOdRecovery:
     def __init__(self, context: ZzzOdContext) -> None:
         self.context = context
-
-    async def prepare_script_removal(self, script: ConfigEntry) -> None:
-        """删脚本前回收全部槽及其恢复历史，同托管账号互不阻挡。"""
-        script_id = str(script.uid)
-        script_config = cast(ZzzOdConfig, script)
-        for uid in list(script_config.users.keys()):
-            await self._recycle_user_slot(
-                script_id=script_id,
-                script_config=script_config,
-                user_uid=uid,
-                action="删除托管",
-                exclude_same_script=True,
-            )
-
-    def prepare_user_removal(
-        self, script: ConfigEntry, user_id: uuid.UUID
-    ) -> Callable[[], Awaitable[None]] | None:
-        """捕获槽信息；公共层提交删除后才回收，锁拒绝时不动文件。"""
-        script_config = cast(ZzzOdConfig, script)
-        if user_id not in script_config.users:
-            return None
-        user_cfg = script_config.users[user_id]
-        slot = int(user_cfg.Info.SlotIdx or -1)
-        if slot <= 0:
-            return None
-        return partial(
-            self._recycle_bound_slot,
-            script_id=str(script.uid),
-            script_config=script_config,
-            user_uid=user_id,
-            slot=slot,
-            name=str(user_cfg.Info.Name or ""),
-            action="删除账号",
-        )
 
     async def restore_recycle(
         self,
@@ -596,98 +558,6 @@ class ZzzOdRecovery:
             "importedTaskCount": len(all_apps),
             "slot": slot,
         }
-
-    async def _recycle_user_slot(
-        self,
-        script_id: str,
-        script_config: ZzzOdConfig,
-        user_uid: uuid.UUID,
-        *,
-        action: str,
-        exclude_same_script: bool = False,
-    ) -> None:
-        """回收用户的绑定槽（del_script 循环用；del_user 走 _recycle_bound_slot）。"""
-
-        if user_uid not in script_config.users:
-            return
-        user_cfg = script_config.users[user_uid]
-        slot = int(user_cfg.Info.SlotIdx or -1)
-        if slot <= 0:
-            return
-        name = str(user_cfg.Info.Name or "")
-        await self._recycle_bound_slot(
-            script_id,
-            script_config,
-            user_uid,
-            slot,
-            name,
-            action=action,
-            exclude_same_script=exclude_same_script,
-        )
-
-    async def _recycle_bound_slot(
-        self,
-        script_id: str,
-        script_config: ZzzOdConfig,
-        user_uid: uuid.UUID | None,
-        slot: int,
-        name: str,
-        *,
-        action: str,
-        exclude_same_script: bool = False,
-    ) -> None:
-        """回收一个已知的绑定槽：归档进项目级回收池后删除槽目录（幂等）。
-
-        槽目录是 MAS 分配在一条龙安装目录里的，注册表里没有它、GUI 看不见，
-        直控删实例还受绑定保护，用户/脚本删除后没有任何出口能清掉——只能在
-        删除动作里一并回收，否则永久残留并占着 idx。仍被原生实例或其他
-        ZzzOd 用户占用时跳过（那是别人的槽）；安装目录失效、注册表不可读时
-        也跳过。删除动作不因回收失败中断（每一步的失败都只告警）。
-
-        槽的 MAS 备份池一并回收：mas 池按（脚本, 槽）分桶、没有用户维度，
-        槽号分给新账号后留在原位会串到别人名下（见
-        :func:`zzzod_adapter.tools.recycle_mas_backups`）。槽目录收走后该号
-        同时移出分配台账（台账只记 MAS 手上还在用的号）。
-
-        ``exclude_same_script``：删脚本时传 True——整个脚本都在移除，同托管
-        账号间的相互占用不挡回收（否则共享同一槽的两个账号会双双跳过，
-        mas 池随后被 data/{script_id} 整删且未经归档，恢复历史丢失）。
-        """
-
-        from zzzod_adapter.slots import forget_allocated_slot
-        from zzzod_adapter.tools import recycle_mas_backups, recycle_slot
-
-        try:
-            root = self.context.root(script_config)
-        except Exception:
-            return  # 安装目录没配好或已失效，无从回收
-        try:
-            occupant = self.context.slot_occupant(
-                root, script_id, user_uid, slot, exclude_same_script=exclude_same_script
-            )
-        except Exception as e:
-            logger.opt(exception=True).warning(
-                f"槽 {slot:02d} 占用判定失败，跳过回收: {e}"
-            )
-            return
-        if occupant is not None:
-            logger.warning(f"槽 {slot:02d} 仍被「{occupant}」占用，跳过回收")
-            return
-        reason = f"{action} {name}".strip()
-        # 归档 + 删目录是阻塞 IO（拷贝槽目录），放线程里跑
-        try:
-            if await asyncio.to_thread(recycle_slot, root, slot, reason=reason):
-                # 目录已收走，该号移出台账（与恢复路径同口径：台账只记「当前由
-                # MAS 持有」的号；留着它，将来同号目录再出现会被自动回收当残留
-                # 收走）。回收失败时目录还在，台账保留，仍受自动回收管辖
-                forget_allocated_slot(root, slot)
-            await asyncio.to_thread(
-                recycle_mas_backups, root, script_id, slot, reason=reason
-            )
-        except Exception as e:
-            logger.opt(exception=True).warning(
-                f"槽 {slot:02d} 回收失败，已跳过（不阻断删除）: {e}"
-            )
 
     @staticmethod
     def _preview_account_fields(account: dict) -> list[dict]:
