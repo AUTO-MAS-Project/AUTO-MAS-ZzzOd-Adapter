@@ -43,6 +43,7 @@ from .zzz_od_config import (
     ZZZOD_GAME_REGION_LABELS,
     instance_dir,
     merge_dx12_argument,
+    normalize_app_group_entries,
     read_after_done,
     read_app_group,
     read_game,
@@ -254,31 +255,53 @@ def save_native_launch_args(root, slot_idx: int, values: dict[str, Any]) -> None
             write_game(slot_dir, patch)
 
 
-def read_native_tasks(root, slot_idx: int, catalog: list[dict]) -> list[dict]:
-    """读取实例原生任务编排并合并应用目录可选项（供前端渲染任务卡片）。
+def _dedupe_app_group(items: list[dict]) -> list[dict]:
+    """按首次出现去重，避免重复 app_id 破坏原位映射。"""
 
-    原生 ``app_list`` 的项按原顺序返回（enabled 保持原样）；其前加入目录中
-    未加入编排的默认组任务（enabled=False），让「未加入」也一屏可见。
-    """
+    deduped: list[dict] = []
+    seen: set[str] = set()
+    for item in items:
+        app_id = item["app_id"]
+        if app_id in seen:
+            continue
+        seen.add(app_id)
+        deduped.append(dict(item))
+    return deduped
 
-    name_book = {str(item.get("app_id")): item for item in catalog}
+
+def _normalize_priority(raw: Any) -> int | None:
+    """保留上游 int | None 排序语义，不把缺失值强转有限整数。"""
+
+    return raw if type(raw) is int else None
+
+
+def _build_native_tasks_from_entries(
+    entries: list[dict], catalog: list[dict]
+) -> list[dict]:
+    """基于单份已读 ``_group.yml`` 快照与目录构建可见任务列表。"""
+
+    default_book = {
+        str(item.get("app_id")): item for item in catalog if item.get("default_group")
+    }
     tasks: list[dict] = []
     known: set[str] = set()
-    for item in read_app_group(instance_dir(root, int(slot_idx))):
+    for item in entries:
         app_id = str(item.get("app_id") or "").strip()
-        if not app_id:
+        if not app_id or app_id in known:
             continue
         known.add(app_id)
-        meta = name_book.get(app_id) or {}
+        meta = default_book.get(app_id)
+        if meta is None:
+            continue
         tasks.append(
             {
                 "app_id": app_id,
                 "enabled": bool(item.get("enabled")),
                 "app_name": str(meta.get("app_name") or app_id),
-                "default_group": bool(meta.get("default_group", True)),
+                "default_group": True,
                 "configurable": bool(meta.get("configurable", False)),
                 "jump": bool(meta.get("jump", False)),
-                "priority": int(meta.get("priority", 9999)),
+                "priority": _normalize_priority(meta.get("priority")),
             }
         )
     new_tasks: list[dict] = []
@@ -294,20 +317,177 @@ def read_native_tasks(root, slot_idx: int, catalog: list[dict]) -> list[dict]:
                 "default_group": True,
                 "configurable": bool(item.get("configurable", False)),
                 "jump": bool(item.get("jump", False)),
-                "priority": int(item.get("priority", 9999)),
+                "priority": _normalize_priority(item.get("priority")),
             }
         )
     return new_tasks + tasks
 
 
+def read_native_tasks(root, slot_idx: int, catalog: list[dict]) -> list[dict]:
+    """读取实例原生任务编排并合并应用目录可选项（供前端渲染任务卡片）。
+
+    对齐上游 ``ApplicationGroupConfig.update_full_app_list``：
+    - 仅展示仍属于默认组目录的任务（已卸载/非默认组历史项在写回时原位保留）；
+    - 目录中尚未落盘的默认组新任务（enabled=False）按目录默认顺序置前，
+      已落盘项保持原生 ``app_list`` 顺序与启用状态。
+    """
+
+    entries = read_app_group(instance_dir(root, int(slot_idx)))
+    return _build_native_tasks_from_entries(entries, catalog)
+
+
+class NativeTaskOrderConflictError(ValueError):
+    """直控任务显式排序提交时，磁盘上的可见任务顺序已与客户端基线不一致。"""
+
+
 def save_native_tasks(root, slot_idx: int, tasks: list[dict]) -> None:
     """整表写回实例原生任务编排：保留完整顺序与启用状态（含未启用项）。
 
-    对齐一条龙原生队列语义：未启用项可以排在任意位置（关闭 = 原位保留），
-    「启用在前、禁用在后」的整理只在用户显式触发时进行。
+    保留对外整表替换契约（如传 ``[]`` 清空编排）；前端拖拽/一键整理走
+    :func:`reorder_native_tasks`，单项开关走 :func:`toggle_native_task`。
     """
 
     write_app_group(instance_dir(root, int(slot_idx)), tasks)
+
+
+def reorder_native_tasks(
+    root,
+    slot_idx: int,
+    task_order: list[str],
+    catalog: list[dict] | None = None,
+    expected_order: list[str] | None = None,
+) -> None:
+    """显式排序写回实例原生任务编排（拖拽 / 一键整理，仅提交 ID 顺序）。
+
+    对齐上游 ``set_app_order`` + ``save_app_list``：
+    - 若传入 ``expected_order``，先在锁内比对当前可见任务顺序，发现外部已改序时
+      抛 :class:`NativeTaskOrderConflictError` 拒绝覆盖；
+    - 已落盘项的 ``enabled`` 以最新磁盘 ``_group.yml`` 为准，不覆盖外部开关改动；
+    - 首次纳入保存顺序的未落盘临时项默认为 ``enabled=False``；
+    - ``_group.yml`` 中已卸载或非默认组的隐藏历史项原位保留，不被误删，也不允许被改序。
+    """
+
+    ordered_ids: list[str] = []
+    seen: set[str] = set()
+    for raw_id in task_order:
+        app_id = str(raw_id or "").strip()
+        if not app_id or app_id in seen:
+            continue
+        seen.add(app_id)
+        ordered_ids.append(app_id)
+
+    registered_ids = (
+        {
+            str(item.get("app_id"))
+            for item in catalog
+            if item.get("default_group") and str(item.get("app_id") or "").strip()
+        }
+        if catalog is not None
+        else None
+    )
+    if registered_ids is not None:
+        invalid = [app_id for app_id in ordered_ids if app_id not in registered_ids]
+        if invalid:
+            raise ValueError(f"任务 {invalid[0]} 不在默认一条龙目录中")
+
+    with _YAML_LOCK:
+        slot_dir = instance_dir(root, int(slot_idx))
+        all_apps = _dedupe_app_group(
+            normalize_app_group_entries(read_app_group(slot_dir))
+        )
+        if expected_order is not None:
+            expected_ids = [
+                str(raw_id).strip() for raw_id in expected_order if str(raw_id).strip()
+            ]
+            if catalog is not None:
+                current_visible = [
+                    str(item["app_id"])
+                    for item in _build_native_tasks_from_entries(all_apps, catalog)
+                ]
+            else:
+                current_visible = [item["app_id"] for item in all_apps]
+            if current_visible != expected_ids:
+                raise NativeTaskOrderConflictError(
+                    "一条龙任务顺序已在外部变更，已刷新最新顺序，请重试"
+                )
+        existing_map = {item["app_id"]: item for item in all_apps}
+        ordered_entries: list[dict] = []
+        for app_id in ordered_ids:
+            if app_id in existing_map:
+                ordered_entries.append(dict(existing_map[app_id]))
+            else:
+                entry = {"app_id": app_id, "enabled": False}
+                ordered_entries.append(entry)
+                all_apps.append(dict(entry))
+        visible_ids = set(ordered_ids)
+        active_indices = [
+            idx for idx, item in enumerate(all_apps) if item["app_id"] in visible_ids
+        ]
+        for idx, item in zip(active_indices, ordered_entries, strict=True):
+            all_apps[idx] = item
+        write_app_group(slot_dir, all_apps)
+
+
+def toggle_native_task(
+    root,
+    slot_idx: int,
+    app_id: str,
+    enabled: bool,
+    catalog: list[dict] | None = None,
+) -> None:
+    """单项任务开关：基于磁盘最新 ``_group.yml`` 合并写回，不把其他未落盘新任务写入。
+
+    对齐上游 ``ApplicationGroupConfig.set_app_enable`` + ``save_app_list``：
+    - 提供 ``catalog`` 时先校验目标属于默认组目录（隐藏历史项不可通过开关篡改）；
+    - 已落盘项：仅更新其 ``enabled``，保留磁盘最新顺序；
+    - 未落盘临时项关闭：不落盘（no-op）；
+    - 未落盘临时项启用：仅将该项按头部可见位置纳入已保存序列，其余临时项仍保持
+      未落盘，隐藏的历史项原位不动。
+    """
+
+    target_id = str(app_id or "").strip()
+    if not target_id:
+        raise ValueError("应用 ID 不能为空")
+    registered_ids = (
+        {
+            str(item.get("app_id"))
+            for item in catalog
+            if item.get("default_group") and str(item.get("app_id") or "").strip()
+        }
+        if catalog is not None
+        else None
+    )
+    if registered_ids is not None and target_id not in registered_ids:
+        raise ValueError(f"任务 {target_id} 不在默认一条龙目录中")
+    with _YAML_LOCK:
+        slot_dir = instance_dir(root, int(slot_idx))
+        all_apps = _dedupe_app_group(
+            normalize_app_group_entries(read_app_group(slot_dir))
+        )
+        for item in all_apps:
+            if item["app_id"] == target_id:
+                item["enabled"] = bool(enabled)
+                write_app_group(slot_dir, all_apps)
+                return
+        if not enabled:
+            return
+        if registered_ids is not None:
+            active_ids = {
+                item["app_id"] for item in all_apps if item["app_id"] in registered_ids
+            } | {target_id}
+        else:
+            active_ids = {item["app_id"] for item in all_apps} | {target_id}
+        target_entry = {"app_id": target_id, "enabled": True}
+        ordered_active = [target_entry] + [
+            item for item in all_apps if item["app_id"] in active_ids
+        ]
+        all_apps.append(dict(target_entry))
+        active_indices = [
+            idx for idx, item in enumerate(all_apps) if item["app_id"] in active_ids
+        ]
+        for idx, item in zip(active_indices, ordered_active, strict=True):
+            all_apps[idx] = item
+        write_app_group(slot_dir, all_apps)
 
 
 def read_native_instance_run(root) -> str:

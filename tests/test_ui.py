@@ -1,5 +1,7 @@
-"""验证绝区零一条龙整页面板挂载、独立子页与 wheel 分发。"""
+"""验证绝区零一条龙整页面板挂载、首次设置与 wheel 分发。"""
 
+import json
+import re
 import tomllib
 from pathlib import Path
 from shutil import copy2, copytree
@@ -27,13 +29,22 @@ from zzzod_adapter.config import ZzzOdConfig
 PACKAGE = Path(zzzod_adapter.__file__).resolve().parent
 SOURCE = Path(__file__).resolve().parents[1]
 NAME = PACKAGE.name
-PAGES = {"script", "user", "slot-manage"}
+PAGES = {"script", "user"}
 BINDINGS = [
     ("script", "ZzzOd", "script"),
+    ("setup", "ZzzOd", "script"),
     ("user", "ZzzOd", "user"),
-    ("extra", "ZzzOd", "slot-manage"),
 ]
 LOCALES = ("zh-CN", "en-US", "ja-JP")
+WAVE_2_MESSAGES = {
+    "accountRequiredTip",
+    "directTasksDesc",
+    "oneDragonDesc",
+    "openNativeConfigHint",
+    "predefinedTeamsHint",
+    "saveSettings",
+    "sortTasksHint",
+}
 
 
 @pytest.fixture
@@ -115,11 +126,10 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
     script_editor = config_editor_context(script)
     assert script_editor.blocks is None
     assert script_editor.frontendSurfaces == {
-        "script": frontend.surface_mount(name=NAME, page="script")
+        "script": frontend.surface_mount(name=NAME, page="script"),
+        "setup": frontend.surface_mount(name=NAME, page="script"),
     }
-    assert script_editor.extraPages == {
-        "slot-manage": frontend.surface_mount(name=NAME, page="slot-manage")
-    }
+    assert not script_editor.extraPages
 
     user_uid, user = await Config.add_user(script_id)
     user_id = str(user_uid)
@@ -128,9 +138,7 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
     assert ui.frontendSurfaces == {
         "user": frontend.surface_mount(name=NAME, page="user")
     }
-    assert ui.extraPages == {
-        "slot-manage": frontend.surface_mount(name=NAME, page="slot-manage")
-    }
+    assert not ui.extraPages
     assert [(pool.key, pool.kind) for pool in ui.backupTargets] == [
         ("mas", "user"),
         ("onedragon", "script"),
@@ -154,16 +162,13 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        for route in ("/api/scripts", prefix):
-            launchers = await client.get(
-                f"{route}/zzzod/launchers",
-                params={"scriptId": script_id},
-                headers=headers,
-            )
-            assert launchers.status_code == launchers.json()["code"] == 200, (
-                launchers.text
-            )
-            assert launchers.json()["original_available"] is True
+        launchers = await client.get(
+            f"{prefix}/zzzod/launchers",
+            params={"scriptId": script_id},
+            headers=headers,
+        )
+        assert launchers.status_code == launchers.json()["code"] == 200, launchers.text
+        assert launchers.json()["original_available"] is True
 
         edit_script = await client.get(
             f"{prefix}/editor/script/{script_id}", headers=headers
@@ -218,7 +223,7 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
     assert not any(
         route.include_in_schema
         for route in ZzzOdAdapter.api_router.routes
-        if route.path.startswith(prefix)
+        if route.path.startswith(f"{prefix}/editor/")
     )
 
 
@@ -228,9 +233,45 @@ async def test_panel_translations_use_plugin_namespace():
     for locale in LOCALES:
         messages, _ = await manager.get_messages(locale)
         panel = messages["plugins"][NAME]["panel"]
-        assert (
-            panel["slotsManage"] and panel["predefinedTeams"] and panel["quickImport"]
+        keys = WAVE_2_MESSAGES | {"slotsManage", "predefinedTeams", "quickImport"}
+        assert all(panel[key] for key in keys)
+
+
+def test_panel_locales_have_matching_keys():
+    catalogs = [
+        json.loads((PACKAGE / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
+        for locale in LOCALES
+    ]
+    assert catalogs[0].keys() == catalogs[1].keys() == catalogs[2].keys()
+
+
+def test_panel_sources_use_host_dropdowns_and_translations():
+    locale_import = re.compile(
+        r"""\b(?:from\s*|import\s*\(?\s*)['"][^'"]*i18n/[^'"]+\.json['"]"""
+    )
+    select_tag = re.compile(r"""<a-select\b(?!-)(?:[^>"']|"[^"]*"|'[^']*')*>""")
+    for path in (SOURCE / "frontend" / "src").rglob("*"):
+        if path.suffix not in {".vue", ".ts"}:
+            continue
+        source = path.read_text(encoding="utf-8")
+        assert not locale_import.search(source), path
+        for select in select_tag.findall(source):
+            assert 'v-bind="selectPopupProps"' in select, path
+
+
+def test_built_panels_pass_static_ui_compliance():
+    static_ui = pytest.importorskip("app.plugin.compliance.static_ui")
+    files = {
+        path.relative_to(PACKAGE).as_posix(): path.read_bytes()
+        for path in (PACKAGE / "ui").rglob("*")
+        if path.is_file()
+    }
+    assert (
+        static_ui.check_ui_manifest_and_assets(
+            files, "ui/manifest.json", prefix="", plugin_id=NAME
         )
+        == []
+    )
 
 
 def test_wheel_contains_ui_and_locales(tmp_path, monkeypatch):
@@ -255,8 +296,6 @@ def test_wheel_contains_ui_and_locales(tmp_path, monkeypatch):
                     "script.css",
                     "user.js",
                     "user.css",
-                    "slot-manage.js",
-                    "slot-manage.css",
                 )
             ),
             *(f"{NAME}/i18n/{locale}.json" for locale in LOCALES),
@@ -268,5 +307,8 @@ def test_wheel_contains_ui_and_locales(tmp_path, monkeypatch):
             if path.is_file()
         }
         assert paths <= assets <= set(archive.namelist())
+        assert not any(
+            path.startswith(f"{NAME}/ui/slot-manage.") for path in archive.namelist()
+        )
         for path in assets:
             assert archive.read(path) == (sources / "src" / path).read_bytes()

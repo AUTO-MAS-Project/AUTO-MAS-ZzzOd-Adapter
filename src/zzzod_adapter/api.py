@@ -209,7 +209,9 @@ class ZzzOdCatalogItemOut(BaseModel):
         default=False,
         description="是否提供跳转一条龙主界面配置（复杂配置引导进原生 GUI）",
     )
-    priority: int = Field(..., description="原生排序权重（小者在前）")
+    priority: Optional[int] = Field(
+        default=None, description="原生排序权重（小者在前，None 置底）"
+    )
 
 
 class ZzzOdCatalogOut(OutBase):
@@ -376,6 +378,32 @@ class ZzzOdNativeLaunchArgs(BaseModel):
     )
 
 
+class ZzzOdNativeLaunchArgsPatch(BaseModel):
+    """直控保存用游戏启动参数（支持单字段增量提交，缺省字段不写回）。"""
+
+    launch_argument: Optional[bool] = Field(
+        default=None, description="启动参数总开关（关闭时一条龙启动游戏不带任何参数）"
+    )
+    screen_size: Optional[Literal["1920x1080", "2560x1440", "3840x2160"]] = Field(
+        default=None, description="窗口尺寸"
+    )
+    full_screen: Optional[Literal["0", "1"]] = Field(
+        default=None, description="全屏模式：0=窗口化 1=全屏"
+    )
+    popup_window: Optional[bool] = Field(
+        default=None, description="无边框窗口（-popupwindow）"
+    )
+    dx12: Optional[bool] = Field(
+        default=None, description="DX12 启动（写回时把 -use-d3d12 合并进高级参数）"
+    )
+    monitor: Optional[Literal["1", "2", "3", "4"]] = Field(
+        default=None, description="显示器序号"
+    )
+    launch_argument_advance: Optional[str] = Field(
+        default=None, description="高级参数（原样透传给一条龙拼接，上游不解析）"
+    )
+
+
 class ZzzOdNativeTaskOut(BaseModel):
     """原生来源任务编排条目（原生 app_list 与目录合并后的可选项）。"""
 
@@ -390,7 +418,9 @@ class ZzzOdNativeTaskOut(BaseModel):
         default=False,
         description="是否提供跳转一条龙主界面配置（复杂配置引导进原生 GUI）",
     )
-    priority: int = Field(..., description="原生排序权重（小者在前）")
+    priority: Optional[int] = Field(
+        default=None, description="原生排序权重（小者在前，None 置底）"
+    )
 
 
 class ZzzOdNativeConfigOut(OutBase):
@@ -434,7 +464,19 @@ class ZzzOdNativeConfigIn(BaseModel):
     )
     tasks: Optional[List[ZzzOdNativeTaskIn]] = Field(
         default=None,
-        description="任务编排（顺序即执行顺序；缺省不写回）",
+        description="整表替换任务编排（顺序即执行顺序；缺省不写回，与 taskOrder/taskToggle 互斥）",
+    )
+    taskOrder: Optional[List[str]] = Field(
+        default=None,
+        description="显式排序任务 ID 顺序（保留磁盘最新开关状态与隐藏历史项；与 tasks/taskToggle 互斥）",
+    )
+    expectedTaskOrder: Optional[List[str]] = Field(
+        default=None,
+        description="排序前客户端看到的可见任务 ID 顺序（冲突时返回 409 并附带最新原生配置）",
+    )
+    taskToggle: Optional[ZzzOdNativeTaskIn] = Field(
+        default=None,
+        description="单项任务开关（基于磁盘最新 _group.yml 合并写回，不把其他未落盘新任务写入；与 tasks/taskOrder 互斥）",
     )
     instanceRun: Optional[str] = Field(
         default=None,
@@ -444,8 +486,8 @@ class ZzzOdNativeConfigIn(BaseModel):
         default=None,
         description="游戏结束后操作（无/关闭游戏/关机，白名单校验后写回 one_dragon.yml；缺省不写回）",
     )
-    launchArgs: Optional[ZzzOdNativeLaunchArgs] = Field(
-        default=None, description="游戏启动参数（缺省不写回）"
+    launchArgs: Optional[ZzzOdNativeLaunchArgsPatch] = Field(
+        default=None, description="游戏启动参数（支持单字段增量提交；缺省不写回）"
     )
 
 
@@ -538,6 +580,7 @@ logger = get_logger("托管管理 API")
     summary="获取 zzz-od 实例（账号）列表",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="get_zzzod_instances_api_api_scripts_zzzod_instances_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_instances_api(scriptId: str) -> ZzzOdInstancesOut:
@@ -572,6 +615,7 @@ async def get_zzzod_instances_api(scriptId: str) -> ZzzOdInstancesOut:
     summary="新建一条龙实例（直控实例管理）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="add_zzzod_instance_api_api_scripts_zzzod_instances_add_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def add_zzzod_instance_api(
@@ -601,6 +645,7 @@ async def add_zzzod_instance_api(
     summary="重命名一条龙实例（直控实例管理）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="rename_zzzod_instance_api_api_scripts_zzzod_instances_rename_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def rename_zzzod_instance_api(
@@ -632,6 +677,7 @@ async def rename_zzzod_instance_api(
     summary="切换实例是否参与「全部实例」运行（直控实例管理）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="set_zzzod_instance_active_in_od_api_api_scripts_zzzod_instances_active_in_od_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def set_zzzod_instance_active_in_od_api(
@@ -663,6 +709,7 @@ async def set_zzzod_instance_active_in_od_api(
     summary="把所选实例设为当前活跃（直控「选择即运行」）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="set_zzzod_active_instance_api_api_scripts_zzzod_instances_set_active_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def set_zzzod_active_instance_api(
@@ -694,6 +741,7 @@ async def set_zzzod_active_instance_api(
     summary="切换实例「运行前切换账号」（直控实例管理；一条龙原生能力）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="set_zzzod_instance_force_login_api_api_scripts_zzzod_instances_force_login_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def set_zzzod_instance_force_login_api(
@@ -725,6 +773,7 @@ async def set_zzzod_instance_force_login_api(
     summary="设置运行实例（原生来源；one_dragon.yml 全局 instance_run）",
     response_model=OutBase,
     status_code=200,
+    operation_id="set_zzzod_instance_run_mode_api_api_scripts_zzzod_instances_run_mode_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def set_zzzod_instance_run_mode_api(
@@ -958,6 +1007,7 @@ async def restore_zzzod_recycle_api(
     summary="获取预备编队列表（名称 + 绑定配队方案）",
     response_model=ZzzOdTeamsOut,
     status_code=200,
+    operation_id="get_zzzod_teams_api_api_scripts_zzzod_teams_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_teams_api(
@@ -998,6 +1048,7 @@ async def get_zzzod_teams_api(
     summary="整表保存预备编队（名称 + 绑定配队方案；成员按行保留）",
     response_model=ZzzOdTeamsSaveOut,
     status_code=200,
+    operation_id="save_zzzod_teams_api_api_scripts_zzzod_teams_save_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def save_zzzod_teams_api(
@@ -1044,6 +1095,7 @@ async def save_zzzod_teams_api(
     summary="获取一条龙任务目录",
     response_model=ZzzOdCatalogOut,
     status_code=200,
+    operation_id="get_zzzod_catalog_api_api_scripts_zzzod_catalog_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_catalog_api(scriptId: str) -> ZzzOdCatalogOut:
@@ -1075,6 +1127,7 @@ async def get_zzzod_catalog_api(scriptId: str) -> ZzzOdCatalogOut:
     summary="获取任务级配置（字段元数据 + 当前值）",
     response_model=ZzzOdAppConfigOut,
     status_code=200,
+    operation_id="get_zzzod_app_config_api_api_scripts_zzzod_app_config_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_app_config_api(
@@ -1115,6 +1168,7 @@ async def get_zzzod_app_config_api(
     summary="获取任务计划的动态选项（副本级联树/配队方案/挑战配置）",
     response_model=ZzzOdTaskOptionsOut,
     status_code=200,
+    operation_id="get_zzzod_task_options_api_api_scripts_zzzod_options_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_task_options_api(scriptId: str, appId: str) -> ZzzOdTaskOptionsOut:
@@ -1150,6 +1204,7 @@ async def get_zzzod_task_options_api(scriptId: str, appId: str) -> ZzzOdTaskOpti
     summary="保存任务级配置（绑定槽；直控传 instanceIdx 直接写原生实例）",
     response_model=ZzzOdAppConfigOut,
     status_code=200,
+    operation_id="save_zzzod_app_config_api_api_scripts_zzzod_app_config_save_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def save_zzzod_app_config_api(
@@ -1196,6 +1251,7 @@ async def save_zzzod_app_config_api(
     summary="获取实例原生配置（直控页面表单数据）",
     response_model=ZzzOdNativeConfigOut,
     status_code=200,
+    operation_id="get_zzzod_native_config_api_api_scripts_zzzod_native_config_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_native_config_api(
@@ -1242,12 +1298,15 @@ async def get_zzzod_native_config_api(
     summary="保存实例原生配置（原生来源模式直接写回一条龙原始 YAML）",
     response_model=ZzzOdNativeConfigOut,
     status_code=200,
+    operation_id="save_zzzod_native_config_api_api_scripts_zzzod_native_config_save_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def save_zzzod_native_config_api(
     script: ZzzOdNativeConfigIn = Body(...),
 ) -> ZzzOdNativeConfigOut:
     """白名单过滤后写回所选实例 game_account.yml、_group.yml、instance_run 与 after_done，随后回读最新数据。"""
+
+    from .tools import NativeTaskOrderConflictError
 
     try:
         data = await zzzod_api.save_native_config(
@@ -1258,8 +1317,15 @@ async def save_zzzod_native_config_api(
             tasks=[t.model_dump() for t in script.tasks]
             if script.tasks is not None
             else None,
+            task_order=list(script.taskOrder) if script.taskOrder is not None else None,
+            expected_task_order=list(script.expectedTaskOrder)
+            if script.expectedTaskOrder is not None
+            else None,
+            task_toggle=script.taskToggle.model_dump()
+            if script.taskToggle is not None
+            else None,
             instance_run=script.instanceRun,
-            launch_args=script.launchArgs.model_dump()
+            launch_args=script.launchArgs.model_dump(exclude_none=True)
             if script.launchArgs is not None
             else None,
             after_done=script.afterDone,
@@ -1275,6 +1341,22 @@ async def save_zzzod_native_config_api(
             instanceRun=data["instanceRun"],
             afterDone=data["afterDone"],
             launchArgs=ZzzOdNativeLaunchArgs(**data["launchArgs"]),
+        )
+    except NativeTaskOrderConflictError as e:
+        latest = await zzzod_api.get_service(Config).get_native_config(
+            script.scriptId, script.instanceIdx
+        )
+        return ZzzOdNativeConfigOut(
+            code=409,
+            status="error",
+            message=str(e),
+            instanceIdx=latest["instanceIdx"],
+            instanceName=latest["instanceName"],
+            account=[ZzzOdNativeAccountField(**f) for f in latest["account"]],
+            tasks=[ZzzOdNativeTaskOut(**t) for t in latest["tasks"]],
+            instanceRun=latest["instanceRun"],
+            afterDone=latest["afterDone"],
+            launchArgs=ZzzOdNativeLaunchArgs(**latest["launchArgs"]),
         )
     except Exception as e:
         logger.opt(exception=True).warning(
@@ -1299,6 +1381,7 @@ async def save_zzzod_native_config_api(
     summary="获取一条龙两种启动器的安装情况与默认项",
     response_model=ZzzOdLauncherOut,
     status_code=200,
+    operation_id="get_zzzod_launchers_api_api_scripts_zzzod_launchers_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_launchers_api(scriptId: str) -> ZzzOdLauncherOut:
@@ -1326,6 +1409,7 @@ async def get_zzzod_launchers_api(scriptId: str) -> ZzzOdLauncherOut:
     summary="基于一条龙已有实例快速生成当前账号配置（覆盖前自动归档当前配置）",
     response_model=ZzzOdImportOut,
     status_code=200,
+    operation_id="import_zzzod_config_api_api_scripts_zzzod_import_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def import_zzzod_config_api(

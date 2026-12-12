@@ -1,17 +1,11 @@
 <script setup lang="ts">
-import { BasicInfoBlock, NotifyBlock, ScriptHooksBlock } from '@auto-mas/blocks'
 import UserPanel from '../features/user/UserPanel.vue'
-import { providePanel, type HostPluginPanelContext } from '../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 
-const props = defineProps<{ panel: HostPluginPanelContext }>()
-providePanel(props.panel)
+const props = defineProps<{ panel: PluginPanelContext }>()
+const panel = usePanel(props.panel)
 </script>
 
 <template>
-  <div class="zzzod-page">
-    <BasicInfoBlock :panel="panel" :extra-fields="['Id', 'Password']" />
-    <UserPanel />
-    <ScriptHooksBlock :panel="panel" />
-    <NotifyBlock :panel="panel" />
-  </div>
+  <UserPanel :panel="panel" />
 </template>

@@ -1,133 +1,143 @@
-/* 任务胶囊开关：对齐 v5.10.0-beta.1 的 config-group-item-capsule 形态 */
-.zzzod-task-board {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
+@scope (.mas-plugin-root[data-plugin-id="zzzod_adapter"]) {
+  /* 任务胶囊开关：对齐 v5.10.0-beta.1 的 config-group-item-capsule 形态 */
+  .zzzod-task-board {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+  }
 
-.zzzod-cap-switch {
-  position: relative;
-  flex-shrink: 0;
-  width: 40px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--ant-color-border);
-  border-radius: 11px;
-  background: var(--ant-color-bg-container);
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
+  .zzzod-cap-switch {
+    position: relative;
+    flex-shrink: 0;
+    width: 40px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid var(--ant-color-border);
+    border-radius: 11px;
+    background: var(--ant-color-bg-container);
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
 
-.zzzod-cap-switch:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
+  .zzzod-cap-switch:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
 
-.zzzod-cap-switch .zzzod-cap-dot {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--ant-color-text-quaternary);
-  transition: all 0.2s ease;
-}
+  .zzzod-cap-switch .zzzod-cap-dot {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--ant-color-text-quaternary);
+    transition: all 0.2s ease;
+  }
 
-.zzzod-cap-switch.is-on {
-  border-color: var(--ant-color-primary);
-  background: var(--ant-color-primary);
-}
+  .zzzod-cap-switch.is-on {
+    border-color: var(--ant-color-primary);
+    background: var(--ant-color-primary);
+  }
 
-.zzzod-cap-switch.is-on .zzzod-cap-dot {
-  left: 20px;
-  background: #fff;
-}
+  .zzzod-cap-switch.is-on .zzzod-cap-dot {
+    left: 20px;
+    background: #fff;
+  }
 
-.zzzod-cap-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
-}
+  .zzzod-cap-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+  }
 
-.zzzod-cap-card {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 46px;
-  padding: 10px 14px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 8px;
-  background: var(--ant-color-fill-quaternary);
-  transition: background 0.2s, border-color 0.2s;
-}
+  .zzzod-cap-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 46px;
+    padding: 10px 14px;
+    box-sizing: border-box;
+    overflow: hidden;
+    border: 1px solid var(--ant-color-border-secondary);
+    border-radius: 8px;
+    background: var(--ant-color-fill-quaternary);
+    transition: background 0.2s, border-color 0.2s;
+  }
 
-.zzzod-cap-card:hover {
-  background: var(--ant-color-fill-tertiary);
-}
+  .zzzod-cap-card:hover {
+    background: var(--ant-color-fill-tertiary);
+  }
 
-.zzzod-cap-card.is-off {
-  opacity: 0.6;
-}
+  .zzzod-cap-card.is-off {
+    opacity: 0.6;
+  }
 
-.zzzod-cap-drag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  color: var(--ant-color-text-tertiary);
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-}
+  .zzzod-cap-drag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    color: var(--ant-color-text-tertiary);
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
 
-.zzzod-cap-drag:active {
-  cursor: grabbing;
-}
+  .zzzod-cap-drag:active {
+    cursor: grabbing;
+  }
 
-.zzzod-cap-dots {
-  display: block;
-  width: 12px;
-  height: 14px;
-  background-image: radial-gradient(currentColor 1.2px, transparent 1.2px);
-  background-size: 5px 5px;
-  opacity: 0.65;
-}
+  .zzzod-cap-dots {
+    display: block;
+    width: 12px;
+    height: 14px;
+    background-image: radial-gradient(currentColor 1.2px, transparent 1.2px);
+    background-size: 5px 5px;
+    opacity: 0.65;
+  }
 
-.zzzod-cap-drag:hover .zzzod-cap-dots {
-  opacity: 0.85;
-}
+  .zzzod-cap-drag:hover .zzzod-cap-dots {
+    opacity: 0.85;
+  }
 
-.zzzod-cap-name {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  .zzzod-cap-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 
-.zzzod-cap-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: 0 0 auto;
-}
+  .zzzod-cap-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+  }
 
-.zzzod-cap-gear {
-  color: var(--ant-color-primary);
-}
+  .zzzod-cap-gear {
+    color: var(--ant-color-primary);
+  }
 
-.zzzod-cap-ghost {
-  opacity: 0.4;
-}
+  .zzzod-cap-ghost {
+    opacity: 0.4;
+  }
 
-.zzzod-cap-chosen {
-  cursor: grabbing !important;
-}
+  .zzzod-cap-chosen {
+    cursor: grabbing !important;
+  }
 
-.zzzod-cap-dragging {
-  transform: rotate(3deg);
-  opacity: 1 !important;
+  .zzzod-cap-dragging {
+    transform: rotate(3deg);
+    opacity: 1 !important;
+  }
 }

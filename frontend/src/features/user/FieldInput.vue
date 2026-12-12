@@ -1,25 +1,30 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { FolderOpenOutlined } from '@ant-design/icons-vue'
+import { selectPopupProps } from '../../shared/selectProps'
+import { inject, computed, ref, watch } from 'vue'
 import { SwitchTile } from '@auto-mas/ui'
-import { usePanel, type Option, type Value } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import type { Value, Option } from '../../shared/types'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
 
-const props = defineProps<{
+const props = defineProps<{ panel: PluginPanelContext
   label?: string
   value: Value
   options?: Option[]
   type?: 'text' | 'number' | 'password'
   min?: number
   max?: number
-  browse?: boolean
   disabled?: boolean
   error?: string
   placeholder?: string
   hint?: string
 }>()
-const emit = defineEmits<{ change: [value: Value]; browse: [] }>()
+const emit = defineEmits<{ change: [value: Value] }>()
 
-const { disabled: panelDisabled, t } = usePanel()
+const panel = usePanel(props.panel)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { working } = feedback
+const panelDisabled = computed(() => panel.locked.value || panel.busy.value || working.value)
 const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
 
 const textDraft = ref(String(props.value ?? ''))
@@ -87,6 +92,7 @@ function commitNumber() {
     </template>
 
     <a-select
+      v-bind="selectPopupProps"
       v-if="options"
       size="large"
       :value="selectValue"
@@ -98,22 +104,6 @@ function commitNumber() {
       style="width: 100%"
       @change="(val: unknown) => emitChange(val === undefined ? '' : String(val))"
     />
-
-    <a-input-group v-else-if="browse" compact class="zzzod-path-group">
-      <a-input
-        v-model:value="textDraft"
-        size="large"
-        :placeholder="placeholder"
-        :disabled="isDisabled"
-        allow-clear
-        @blur="commitText"
-        @press-enter="commitText"
-      />
-      <a-button size="large" class="zzzod-path-btn" :disabled="isDisabled" @click="emit('browse')">
-        <template #icon><FolderOpenOutlined /></template>
-        {{ t('browse') }}
-      </a-button>
-    </a-input-group>
 
     <a-input-number
       v-else-if="type === 'number'"

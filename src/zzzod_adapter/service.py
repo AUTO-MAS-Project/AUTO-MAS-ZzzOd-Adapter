@@ -612,17 +612,25 @@ class ZzzOdService:
         instance_idx: int,
         account: dict | None = None,
         tasks: list[dict] | None = None,
+        task_order: list[str] | None = None,
+        expected_task_order: list[str] | None = None,
+        task_toggle: dict | None = None,
         instance_run: str | None = None,
         launch_args: dict | None = None,
         after_done: str | None = None,
     ) -> dict:
         """把直控页面改动直接写回所选实例原生配置（可选增量，缺省字段不写回）。
 
-        账号字段白名单过滤 + 只写非默认值；任务编排保留完整顺序（含未启用项）；
+        账号字段白名单过滤 + 只写非默认值；任务编排区分整表替换（``tasks``）、
+        显式排序（``task_order``，仅写 ID 顺序并保留最新磁盘开关与隐藏历史项）与
+        单项开关（``task_toggle``，基于最新磁盘状态合并且不写入其他临时项）；
         instance_run / after_done 白名单校验；launchArgs 整组提交（六字段 +
         dx12 开关合并进高级参数，值未变跳过）。由调用方按需传参：任务开关/
         运行实例等即时写入只传对应字段，避免把未确认的账号草稿一并落盘。
         """
+
+        if sum(x is not None for x in (tasks, task_order, task_toggle)) > 1:
+            raise ValueError("tasks、taskOrder 与 taskToggle 不能同时提交")
 
         root, instance = self.context.native_instance(script_id, instance_idx)
         slot = int(instance_idx)
@@ -630,18 +638,39 @@ class ZzzOdService:
         from zzzod_adapter.tools import (
             read_native_after_done,
             read_native_instance_run,
+            reorder_native_tasks,
             save_native_account_fields,
             save_native_after_done,
             save_native_instance_run,
             save_native_launch_args,
             save_native_tasks,
+            toggle_native_task,
         )
 
         self.context.ensure_install_unlocked(root)
-        if account is not None:
-            save_native_account_fields(root, slot, account)
+        # 先执行可能抛冲突/校验异常的任务编排变更，避免混合请求在返回 409/400 前已改写账号等字段。
+        if task_toggle is not None:
+            catalog = read_task_catalog(root)
+            toggle_native_task(
+                root,
+                slot,
+                str(task_toggle.get("app_id") or ""),
+                bool(task_toggle.get("enabled")),
+                catalog=catalog,
+            )
+        if task_order is not None:
+            catalog = read_task_catalog(root)
+            reorder_native_tasks(
+                root,
+                slot,
+                task_order,
+                catalog=catalog,
+                expected_order=expected_task_order,
+            )
         if tasks is not None:
             save_native_tasks(root, slot, tasks)
+        if account is not None:
+            save_native_account_fields(root, slot, account)
         if launch_args is not None:
             save_native_launch_args(root, slot, launch_args)
         if instance_run is not None:

@@ -38,6 +38,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
+from auto_mas_core.host.task_client import client_executable_path
 from auto_mas_core.host.utils import get_logger
 from auto_mas_core.host.utils import io as _utils_io
 
@@ -580,9 +581,18 @@ def user_field_patch(user_config) -> dict[str, Any]:
     """
 
     patch: dict[str, Any] = {}
+    bound_path = ""
+    if getattr(user_config, "game", None) is not None:
+        try:
+            bound_path = str(client_executable_path(user_config) or "").strip()
+        except AttributeError:
+            # Light config objects may lack the host binding or parent fields.
+            pass
+    game_path = bound_path or str(user_config.Game.GamePath or "").strip()
+    if game_path:
+        patch["game_path"] = game_path
     for yaml_key, section, field in (
         ("game_region", "Game", "GameRegion"),
-        ("game_path", "Game", "GamePath"),
         ("game_language", "Game", "GameLanguage"),
         ("account", "Info", "Id"),
         ("password", "Info", "Password"),

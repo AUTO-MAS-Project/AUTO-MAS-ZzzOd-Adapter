@@ -1,15 +1,14 @@
 """通过真实集合删除、宿主数据清理及停用保留槽恢复历史。"""
 
-from functools import partial
 from unittest.mock import AsyncMock
 
 import pytest
 from app.config import ConfigCollection, config_manager
 from app.config.errors import ConfigAggregateError
 from app.core import Config, Plugin
-from app.core.config.script_data import remove_script_data
 from app.core.plugin.adapters import ScriptAdapterRuntime
 from app.models.config import PluginRecord
+from app.models.config.script import ScriptConfigCollection
 
 from zzzod_adapter.adapter import ZzzOdAdapter
 from zzzod_adapter.config import ZzzOdConfig, ZzzOdUserConfig
@@ -25,16 +24,13 @@ async def test_removal_preserves_shared_slots_and_recovery_history(
     monkeypatch.chdir(work)
     monkeypatch.setattr(Config, "data_path", work / "data")
     monkeypatch.setattr(Config, "_remove_desktop_session_target", AsyncMock())
-    scripts = ConfigCollection.build(ZzzOdConfig, file=work / "scripts.yaml")
+    scripts = ScriptConfigCollection.build(ZzzOdConfig, file=work / "scripts.yaml")
     plans = ConfigCollection.build()
     queues = ConfigCollection.build()
     monkeypatch.setattr(Config, "ScriptConfig", scripts)
     monkeypatch.setattr(Config, "PlanConfig", plans)
     monkeypatch.setattr(Config, "QueueConfig", queues)
     monkeypatch.setattr(Plugin, "script_types", {})
-    remove_data = partial(remove_script_data, data_path=Config.data_path)
-    if not via_disable:
-        scripts.connect(remove_data, kind="remove")
 
     root = tmp_path / "onedragon"
     (root / "src").mkdir(parents=True)
@@ -49,8 +45,6 @@ async def test_removal_preserves_shared_slots_and_recovery_history(
     adapter = ZzzOdAdapter(record=record)
     adapter.bind_runtime(ScriptAdapterRuntime(adapter))
     await adapter.pre_enable()
-    if via_disable:
-        scripts.connect(remove_data, kind="remove")
     for collection in (scripts, plans, queues):
         await collection.activate()
     try:

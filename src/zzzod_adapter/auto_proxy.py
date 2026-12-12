@@ -35,7 +35,6 @@ from auto_mas_core.host.core_history import aggregate_data
 from auto_mas_core.host.core_notify_task_content import (
     build_user_statistics_payload as build_user_statistics_payload,
 )
-from auto_mas_core.host.core_ws import protocol
 from auto_mas_core.host.models_notification import LocalNotice
 from auto_mas_core.host.models_schema import (
     HistoryAggregationItem,
@@ -105,6 +104,7 @@ from .tools import (
     launch_args_patch,
     list_app_catalog,
     list_instances,
+    normalize_app_group_entries,
     read_game_account,
     read_native_after_done,
     restore_instance,
@@ -254,8 +254,8 @@ def _failures_all_futile(
     )
 
 
-def parse_user_apps(user_config: ZzzOdUserConfig) -> list[dict]:
-    """解析用户配置的一条龙任务编排（JSON），返回 enabled 项列表。
+def parse_user_app_group(user_config: ZzzOdUserConfig) -> list[dict]:
+    """解析用户配置的一条龙完整任务编排（JSON），保留未启用项与原顺序。
 
     Raises:
         ValueError: AppList 不是合法 JSON 或结构异常。
@@ -267,7 +267,17 @@ def parse_user_apps(user_config: ZzzOdUserConfig) -> list[dict]:
         raise ValueError("一条龙任务编排数据异常, 请重新编辑任务配置") from e
     if not isinstance(raw, list):
         raise ValueError("一条龙任务编排数据异常, 请重新编辑任务配置")
-    return [item for item in raw if isinstance(item, dict) and item.get("enabled")]
+    return normalize_app_group_entries(raw)
+
+
+def parse_user_apps(user_config: ZzzOdUserConfig) -> list[dict]:
+    """解析用户配置的一条龙任务编排（JSON），返回 enabled 项列表。
+
+    Raises:
+        ValueError: AppList 不是合法 JSON 或结构异常。
+    """
+
+    return [item for item in parse_user_app_group(user_config) if item["enabled"]]
 
 
 def inject_user_fields(
@@ -413,9 +423,16 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
     # zzz-od 启动器/一行龙本体仍继续运行
 
     def __init__(
-        self, expander, user, config, *, participants=None, defer_shutdown=None
+        self,
+        expander,
+        user,
+        config,
+        *,
+        device=None,
+        participants=None,
+        defer_shutdown=None,
     ):
-        super().__init__(expander, user, config)
+        super().__init__(expander, user, config, device=device)
         self.script_config = expander.script_config
         self._account_configs = self.script_config.users
         self._task_users = tuple(participants) if participants is not None else (user,)
@@ -480,7 +497,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         self._futile_app_ids: frozenset[str] = frozenset()
 
     def _enabled_app_list(self) -> list[dict]:
-        """当前账号的一条龙任务编排 enabled 项列表。"""
+        """当前账号已启用的任务列表（仅看保存的 enabled，不由静态目录替原生裁决）。"""
 
         return parse_user_apps(self.cur_user_config)
 
@@ -571,14 +588,14 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 await user_item.set_state(status="跳过")
                 continue
             try:
-                apps = parse_user_apps(cfg)
+                all_apps = parse_user_app_group(cfg)
             except ValueError:
                 await user_item.set_state(status="异常")
                 continue
-            if not apps:
+            if not any(item["enabled"] for item in all_apps):
                 await user_item.set_state(status="跳过")
                 continue
-            candidates.append((user_item, cfg, apps))
+            candidates.append((user_item, cfg, all_apps))
 
         if len(candidates) > 1:
             # 多账号一轮需要槽间切换，账密不全的用户必然拖死整轮，先行剔除
@@ -819,12 +836,21 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
     async def prepare(self) -> None:
         if self._skip_reason:
             return
+        if (
+            self.script_config.Game.Enabled
+            and (
+                self.script_config.Game.LaunchBeforeTask
+                or self.script_config.Game.CloseOnFinish
+            )
+            and self.device is None
+        ):
+            raise ValueError("账号未选择游戏设备，请配置独立设备或继承托管设备")
         # 启动器是引导式进程（自更新/接力时会更换进程实例）：跟踪的旧进程退出
         # 时按目标信息改绑后继实例，避免把接力误判成一条龙运行结束、提前收尾
         self.launcher_process_manager = ProcessManager(reseek_target=True)
         # 「启用游戏配置 + 任务前启动游戏」时由 MAS 拉起游戏本体（对齐 ok-nte）
         self.game_process_manager = (
-            ClientProcess()
+            ClientProcess(device=self.device)
             if self.script_config.Game.Enabled
             and self.script_config.Game.LaunchBeforeTask
             else None
@@ -921,7 +947,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                     await self._push_dispatch_log(warning)
                     await Publisher.send(
                         id=self.task_info.task_id,
-                        type=protocol.TASK_NOTICE,
+                        type="task.notice",
                         data=WSTaskNoticeData(level="error", message=warning),
                     )
             else:
@@ -930,7 +956,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                     (
                         self.cur_user_item,
                         self.cur_user_config,
-                        self._enabled_app_list(),
+                        parse_user_app_group(self.cur_user_config),
                     )
                 ]
             await self._prepare_injection(inject_users)
@@ -1660,7 +1686,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 await user_item.set_state(status="异常")
             await Publisher.send(
                 id=self.task_info.task_id,
-                type=protocol.TASK_NOTICE,
+                type="task.notice",
                 data=WSTaskNoticeData(
                     level="error",
                     message=(
@@ -2019,7 +2045,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
     async def _kill_game_process(self) -> None:
         """由当前游戏票据结束所选安装的客户端。"""
         try:
-            await ClientProcess().kill()
+            await ClientProcess(device=self.device).kill()
         except Exception as error:
             logger.opt(exception=True).warning(f"关闭游戏进程失败: {error}")
             await self._push_dispatch_log(f"关闭游戏失败: {error}")

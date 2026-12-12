@@ -1,18 +1,27 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { inject, computed, ref } from 'vue'
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import { AppModal, FieldLabelWithHint } from '@auto-mas/ui'
-import { usePanel } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
+import { zzzodRequests } from '../../shared/zzzodRequests'
 import type { Instance } from '../../shared/types'
 
-const props = defineProps<{
+const props = defineProps<{ panel: PluginPanelContext
   instances: Instance[]
   updateInstances: (instances: Instance[], added?: number) => Promise<void>
   selected?: number
   deleted?: (idx: number) => void
   disabled?: boolean
 }>()
-const { disabled: panelDisabled, working, t, post, run, confirm } = usePanel()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { working, run } = feedback
+const panelDisabled = computed(() => panel.locked.value || panel.busy.value || working.value)
+const { post } = zzzodRequests(panel)
 const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
 const addOpen = ref(false)
 const renameOpen = ref(false)
@@ -66,7 +75,7 @@ function rename() {
 function remove(instance: Instance) {
   void run(async () => {
     const label = `${String(instance.idx).padStart(2, '0')} - ${instance.name}`
-    if (!(await confirm(t('deleteInstanceConfirm', { inst: label }), true))) return
+    if (!(await panel.confirm({ message: t('deleteInstanceConfirm', { inst: label }), danger: true })).confirmed) return
     const result = await post<{ data: Instance[] }>('instances/delete', {
       instanceIdx: instance.idx,
     })

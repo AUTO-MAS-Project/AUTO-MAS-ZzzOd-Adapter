@@ -1,30 +1,59 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { inject, computed, onUnmounted, ref, watch } from 'vue'
 import draggable from 'vuedraggable'
 import {
   ExportOutlined,
   HistoryOutlined,
   QuestionCircleOutlined,
-  SettingOutlined,
   SortAscendingOutlined,
 } from '@ant-design/icons-vue'
 import { NoData } from '@auto-mas/ui'
-import { usePanel } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { translatePanelLabel } from '../../shared/panelLabels'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
 import TaskSettings from './TaskSettings.vue'
 import type { Task } from '../../shared/types'
 
-const props = defineProps<{ tasks: Task[]; instanceIdx?: number; disabled?: boolean }>()
-const emit = defineEmits<{ save: [tasks: Task[]] }>()
-const { disabled: panelDisabled, t, openRestoreModal, startNativeSession } = usePanel()
+const props = defineProps<{
+  panel: PluginPanelContext
+  tasks: Task[]
+  description: string
+  instanceIdx?: number
+  disabled?: boolean
+  syncToken?: number
+}>()
+const emit = defineEmits<{
+  toggle: [payload: { app_id: string; enabled: boolean }]
+  reorder: [payload: { tasks: Task[]; expectedOrder: string[] }]
+  dragging: [active: boolean]
+}>()
+const panel = usePanel(props.panel)
+const t = (key: string, params?: Record<string, string | number>) => translatePanelLabel(panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing ZZZ-OD operation feedback')
+const { working } = feedback
+const panelDisabled = computed(() => panel.locked.value || panel.busy.value || working.value)
 
 const isDisabled = computed(() => Boolean(props.disabled || panelDisabled.value))
-const editing = ref<Task>()
+const editing = ref<string>()
 const draft = ref<Task[]>([])
+const dragging = ref(false)
+let reorderedDuringDrag = false
+let syncMissedDuringDrag = false
+let dragStartOrder: string[] | null = null
+
+function syncDraft(tasks: Task[]) {
+  draft.value = tasks.map(task => ({ ...task }))
+}
 
 watch(
-  () => props.tasks,
-  tasks => {
-    draft.value = tasks.map(task => ({ ...task }))
+  [() => props.tasks, () => props.syncToken],
+  ([tasks]) => {
+    if (dragging.value) {
+      syncMissedDuringDrag = true
+      return
+    }
+    syncDraft(tasks)
   },
   { immediate: true, deep: true }
 )
@@ -35,40 +64,63 @@ const draggableTasks = computed({
   get: () => draft.value,
   set: (next: Task[]) => {
     if (isDisabled.value) return
+    const expectedOrder = dragStartOrder ?? draft.value.map(item => item.app_id)
+    reorderedDuringDrag = true
     draft.value = next
-    emit('save', next)
+    emit('reorder', { tasks: next, expectedOrder })
   },
 })
 
-function commit(next: Task[]) {
-  draft.value = next
-  emit('save', next)
+function onDragStart() {
+  reorderedDuringDrag = false
+  syncMissedDuringDrag = false
+  dragStartOrder = draft.value.map(item => item.app_id)
+  dragging.value = true
+  emit('dragging', true)
 }
+
+function onDragEnd() {
+  dragging.value = false
+  emit('dragging', false)
+  if (!reorderedDuringDrag || syncMissedDuringDrag) {
+    syncDraft(props.tasks)
+  }
+  reorderedDuringDrag = false
+  syncMissedDuringDrag = false
+  dragStartOrder = null
+}
+
+onUnmounted(() => {
+  if (dragging.value) {
+    dragging.value = false
+    dragStartOrder = null
+    emit('dragging', false)
+  }
+})
 
 function toggle(task: Task) {
   if (isDisabled.value) return
-  commit(
-    draft.value.map(item =>
-      item.app_id === task.app_id ? { ...item, enabled: !item.enabled } : item
-    )
+  const nextEnabled = !task.enabled
+  draft.value = draft.value.map(item =>
+    item.app_id === task.app_id ? { ...item, enabled: nextEnabled } : item
   )
+  emit('toggle', { app_id: task.app_id, enabled: nextEnabled })
 }
 
 function sortEnabledFirst() {
   if (isDisabled.value) return
-  commit([...draft.value].sort((left, right) => Number(right.enabled) - Number(left.enabled)))
-}
-
-function openSettings(task: Task) {
-  editing.value = task
+  const expectedOrder = draft.value.map(item => item.app_id)
+  const next = [...draft.value].sort((left, right) => Number(right.enabled) - Number(left.enabled))
+  draft.value = next
+  emit('reorder', { tasks: next, expectedOrder })
 }
 
 function openRestore() {
-  openRestoreModal()
+  panel.openRestoreModal?.()
 }
 
 function configureNative() {
-  void startNativeSession()
+  void panel.startNativeSession?.()
 }
 </script>
 
@@ -83,10 +135,12 @@ function configureNative() {
         <a-tag color="default">{{ t('taskEnabledSummary', { count: enabledCount }) }}</a-tag>
       </div>
       <div class="zzzod-board-actions">
-        <a-button size="small" :disabled="isDisabled || !draft.length" @click="sortEnabledFirst">
-          <template #icon><SortAscendingOutlined /></template>
-          {{ t('sortTasks') }}
-        </a-button>
+        <a-tooltip :title="t('sortTasksHint')">
+          <a-button size="small" :disabled="isDisabled || !draft.length" @click="sortEnabledFirst">
+            <template #icon><SortAscendingOutlined /></template>
+            {{ t('sortTasks') }}
+          </a-button>
+        </a-tooltip>
         <a-button size="small" :disabled="isDisabled" @click="openRestore">
           <template #icon><HistoryOutlined /></template>
           {{ t('configRestore') }}
@@ -94,7 +148,7 @@ function configureNative() {
       </div>
     </div>
 
-    <p class="zzzod-section-desc">{{ t('oneDragonDesc') }}</p>
+    <p class="zzzod-section-desc">{{ description }}</p>
 
     <NoData v-if="!draft.length" :description="t('noTasks')" />
 
@@ -109,6 +163,8 @@ function configureNative() {
       handle=".zzzod-cap-drag"
       :disabled="isDisabled"
       class="zzzod-cap-grid"
+      @start="onDragStart"
+      @end="onDragEnd"
     >
       <template #item="{ element: task }">
         <div class="zzzod-cap-card" :class="{ 'is-off': !task.enabled }">
@@ -117,25 +173,25 @@ function configureNative() {
           </span>
           <span class="zzzod-cap-name" :title="task.app_name">{{ task.app_name }}</span>
           <div v-if="task.enabled" class="zzzod-cap-actions">
-            <a-tooltip v-if="task.configurable" :title="t('taskSettings')">
-              <a-button
-                size="small"
-                type="text"
-                class="zzzod-cap-gear"
-                :disabled="isDisabled"
-                :aria-label="t('taskSettings')"
-                @click="openSettings(task)"
-              >
-                <template #icon><SettingOutlined /></template>
-              </a-button>
-            </a-tooltip>
+            <TaskSettings
+              :panel="panel"
+              v-if="task.configurable"
+              :task="task"
+              :instance-idx="instanceIdx"
+              :disabled="isDisabled"
+              :open="editing === task.app_id"
+              @update:open="open => {
+                if (open) editing = task.app_id
+                else if (editing === task.app_id) editing = undefined
+              }"
+            />
             <a-tooltip v-if="task.jump" :title="t('taskNativeHint')">
               <a-button
                 size="small"
                 type="text"
                 class="zzzod-cap-gear"
                 :disabled="isDisabled"
-                :aria-label="t('taskNative')"
+                :aria-label="t('taskNativeHint')"
                 @click="configureNative"
               >
                 <template #icon><ExportOutlined /></template>
@@ -156,13 +212,5 @@ function configureNative() {
         </div>
       </template>
     </draggable>
-
-    <TaskSettings
-      v-if="editing"
-      :key="editing.app_id"
-      :task="editing"
-      :instance-idx="instanceIdx"
-      @close="editing = undefined"
-    />
   </div>
 </template>

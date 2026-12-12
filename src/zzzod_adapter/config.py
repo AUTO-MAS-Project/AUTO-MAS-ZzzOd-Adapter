@@ -22,7 +22,14 @@ import json
 from copy import deepcopy
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from auto_mas_core import DesktopSessionRunFields, ScriptEntry, UserEntry, ui_visibility
+from auto_mas_core import (
+    AccountGameBinding,
+    DesktopSessionRunFields,
+    GameBinding,
+    ScriptEntry,
+    UserEntry,
+    ui_visibility,
+)
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -42,17 +49,38 @@ from auto_mas_core.host.models_config_shared import (
     AccountRunFields,
     AccountRunStatusFields,
     AccountScriptHookFields,
-    _tag_last_status,
     none_as,
 )
 from auto_mas_core.host.utils import constants as _utils_constants
 from pydantic import Field, model_validator
+
+
+# 专项自行生成账号标签，不依赖宿主私有展示函数。
+def _tag_last_status(status: object) -> str:
+    """「上次」标签文案。存储值的默认是「未知」，但从没跑过的用户显示「未知」很怪，
+    页面上写成「未运行」；其余状态（成功 / 失败 / 运行中）原样。"""
+
+    text = str(status or "").strip()
+    return "未运行" if text in ("", "未知") else text
+
 
 if TYPE_CHECKING:
     from auto_mas_core.host.utils_common_config import restore as restore_sdk
 
 
 class ZzzOdUserConfig(UserEntry):
+    game: Annotated[
+        AccountGameBinding, ui(visibility=lambda entry: entry._game_visibility())
+    ] = Field(default_factory=AccountGameBinding)
+
+    def _game_visibility(self) -> UiVisibility:
+        script = self.parent.parent if self.parent is not None else None
+        return (
+            UiVisibility.SHOW
+            if script is not None and script.Game.Enabled
+            else UiVisibility.HIDE
+        )
+
     """绝区零一条龙账号配置（zzz-od 线，MaaEnd 式字段化账号配置）
 
     账号配置的事实源是本类的 配置字段（web 界面直接编辑，走通用
@@ -375,6 +403,14 @@ ZzzOdUserConfig.connect(
 
 
 class ZzzOdConfig(ScriptEntry):
+    game: Annotated[
+        GameBinding,
+        ui(
+            visibility=lambda entry: (
+                UiVisibility.SHOW if entry.Game.Enabled else UiVisibility.HIDE
+            )
+        ),
+    ] = Field(default_factory=GameBinding)
     "绝区零一条龙配置（zzz-od 线）"
 
     class GameFields(ConfigGroup):

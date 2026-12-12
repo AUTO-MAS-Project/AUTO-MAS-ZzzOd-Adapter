@@ -14,8 +14,7 @@ from .removal import ZzzOdRemoval
 from .tools.restore_service import RESTORE_POOLS
 
 _api = APIRouter()
-_api.include_router(router, prefix="/api/scripts", tags=["脚本管理"])
-_api.include_router(router, prefix="/api/plugin/zzzod_adapter", include_in_schema=False)
+_api.include_router(router, prefix="/api/plugin/zzzod_adapter", tags=["脚本管理"])
 _api.include_router(panel_router, prefix="/api/plugin/zzzod_adapter")
 
 
@@ -45,7 +44,6 @@ class ZzzOdAdapter(ScriptAdapterPlugin):
         user_type=ZzzOdUserConfig,
         expander_class=ZzzOdExpander,
         activity_game="zenless",
-        game_kinds=("client",),
         desktop_session_check=_desktop_session_reason,
         restore_pools=tuple(RESTORE_POOLS),
         **_user_defaults,

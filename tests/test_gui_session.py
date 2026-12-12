@@ -85,8 +85,8 @@ async def test_gui_session_restores_registry_and_view_skips_readback(
     user_run = run.users[user_run_id]
 
     class Expander(UserExpander):
-        def build_worker(self, user, config):
-            return worker_class(self, user, config)
+        def build_worker(self, user, config, *, device=None):
+            return worker_class(self, user, config, device=device)
 
     expander = Expander(run, script)
     shown = []

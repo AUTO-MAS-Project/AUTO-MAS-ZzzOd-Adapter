@@ -529,14 +529,17 @@ def materialize_user_applist(slot_dir: Path, applist_json: str | None) -> bool:
     槽只有在配置会话/运行注入时才会带上编排；用户只在 MAS 页面保存过编排
     就退出的话，直接快照槽会漏掉它，恢复这种备份会把编排清空。退出编辑页
     归档 mas 前调用：写盘与注入同款（整表含未启用项原位，不清运行记录）。
-    AppList 为空或非法时跳过，返回是否实际写入。
+    仅对显式合法 JSON 列表（含 ``"[]"``）写盘；``None``、空串或非法数据时
+    跳过并返回 False。
     """
 
+    if applist_json is None or not str(applist_json).strip():
+        return False
     try:
-        apps = json.loads(str(applist_json or "[]"))
+        apps = json.loads(str(applist_json))
     except json.JSONDecodeError:
         return False
-    if not isinstance(apps, list) or not apps:
+    if not isinstance(apps, list):
         return False
     write_app_group(slot_dir, normalize_app_group_entries(apps))
     return True
