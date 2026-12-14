@@ -1,0 +1,30 @@
+"""Resource acquisition failure is recorded through the leased history session."""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from zzzod_adapter import expander as module
+
+
+@pytest.mark.asyncio
+async def test_group_resource_failure_uses_history_session(monkeypatch):
+    expander = object.__new__(module.ZzzOdExpander)
+    user = SimpleNamespace(uid=uuid4(), info=SimpleNamespace(name="account"), status="等待")
+    expander.script_info = SimpleNamespace(current=SimpleNamespace(index=None, log=""), info=SimpleNamespace(name="script"), commit=AsyncMock())
+    expander.task_info = SimpleNamespace(uid=uuid4())
+    expander.history = SimpleNamespace(save_user_history=AsyncMock())
+    async def state(user, *, status, reason):
+        user.status = status
+    expander.record_user_state = state
+    config = SimpleNamespace(game=SimpleNamespace(game_id="independent"))
+    monkeypatch.setattr(module, "acquire_configured_device", AsyncMock(side_effect=RuntimeError("resource unavailable")))
+    await expander._run_bound_group([(user, config)])
+    save = expander.history.save_user_history
+    save.assert_awaited_once()
+    args, kwargs = save.call_args
+    assert args[0][0].status == "error"
+    assert "resource unavailable" in args[0][0].message
+    assert kwargs["user"] is user
+    assert kwargs["collect_attachments"] is False

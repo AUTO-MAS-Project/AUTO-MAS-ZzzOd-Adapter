@@ -2,7 +2,6 @@
 
 from dataclasses import fields
 from pathlib import Path
-from typing import Literal
 from uuid import UUID
 
 from auto_mas_core import Config, ScriptAdapterPlugin, ScriptEntry, ScriptTypeDecl
@@ -23,8 +22,8 @@ _api.include_router(panel_router, prefix="/api/plugin/zzzod_adapter")
 
 def _execution_session_reason(
     _config: ScriptEntry, context: ExecutionSessionCheckContext
-) -> Literal["admin_required"] | None:
-    return None if context.elevated else "admin_required"
+) -> None:
+    return None
 
 
 def _used_slots(script: ScriptEntry, user_ids: frozenset[str]) -> set[int]:

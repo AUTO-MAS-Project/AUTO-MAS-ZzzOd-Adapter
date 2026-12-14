@@ -19,13 +19,13 @@ async def test_execution_session_permission_and_default():
     child = ExecutionSessionSpec(kind="child_session")
     assert (
         await ZzzOdAdapter.decl.execution_session_reason(
-            config, ExecutionSessionCheckContext(child, False)
+            config, ExecutionSessionCheckContext(child)
         )
-        == "admin_required"
+        is None
     )
     assert (
         await ZzzOdAdapter.decl.execution_session_reason(
-            config, ExecutionSessionCheckContext(child, True)
+            config, ExecutionSessionCheckContext(child)
         )
         is None
     )

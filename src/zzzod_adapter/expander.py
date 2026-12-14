@@ -7,7 +7,7 @@ from datetime import datetime
 
 from auto_mas_core import TaskMode, UserExpander
 from auto_mas_core.devices.task import acquire_configured_device
-from auto_mas_core.host.core import GameManager, History
+from auto_mas_core.host.core import GameManager
 from auto_mas_core.host.models_notification_report import TaskResultReport
 from auto_mas_core.host.models_schema import HistoryWrite
 from auto_mas_core.host.models_task import SessionSummary, TaskUserItem
@@ -249,15 +249,21 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
                     await self.record_user_state(user, status="异常", reason=str(error))
                     if not prepared:
                         try:
-                            await History.record(
-                                HistoryWrite(
-                                    time=datetime.now().astimezone(),
-                                    username=user.info.name,
-                                    script_name=self.script_info.info.name,
-                                    status="error",
-                                    message=f"账号游戏资源准备失败，未进入一条龙批次：{error}",
-                                    logs=self.script_info.current.log + str(error),
-                                )
+                            await self.history.save_user_history(
+                                [
+                                    HistoryWrite(
+                                        time=datetime.now().astimezone(),
+                                        username=user.info.name,
+                                        script_name=self.script_info.info.name,
+                                        status="error",
+                                        message=f"账号游戏资源准备失败，未进入一条龙批次：{error}",
+                                        logs=self.script_info.current.log + str(error),
+                                    )
+                                ],
+                                script=self.script_info,
+                                user=user,
+                                log_warning=logger.warning,
+                                collect_attachments=False,
                             )
                         except Exception as failure:
                             logger.warning(f"资源准备失败历史保存失败：{failure}")
