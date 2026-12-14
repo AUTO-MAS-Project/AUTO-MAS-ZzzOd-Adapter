@@ -108,6 +108,19 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
             await super().dispatch_users(users)
             return
 
+        if self.account_group_scope is None:
+            await self._dispatch_instances(users)
+            return
+        async with self.account_group_scope(users) as entries:
+            self.group_entries = entries
+            try:
+                await self._dispatch_instances(
+                    tuple(user for user in users if user.info.user_id in entries)
+                )
+            finally:
+                self.group_entries = {}
+
+    async def _dispatch_instances(self, users: tuple[TaskUserItem, ...]) -> None:
         inject = []
         direct = []
         for user in users:

@@ -1,7 +1,5 @@
 """通过真实集合删除、宿主数据清理及停用保留槽恢复历史。"""
 
-from unittest.mock import AsyncMock
-
 import pytest
 from app.config import ConfigCollection, config_manager
 from app.config.errors import ConfigAggregateError
@@ -23,7 +21,6 @@ async def test_removal_preserves_shared_slots_and_recovery_history(
     work.mkdir()
     monkeypatch.chdir(work)
     monkeypatch.setattr(Config, "data_path", work / "data")
-    monkeypatch.setattr(Config, "_remove_desktop_session_target", AsyncMock())
     scripts = ScriptConfigCollection.build(ZzzOdConfig, file=work / "scripts.yaml")
     plans = ConfigCollection.build()
     queues = ConfigCollection.build()
