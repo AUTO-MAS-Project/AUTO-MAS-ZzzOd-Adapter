@@ -143,7 +143,10 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
         ("mas", "user"),
         ("onedragon", "script"),
     ]
-    assert ui.nativeSession == "config"
+    assert any(
+        hint["field"] == "edit_native" and hint["editable"]
+        for hint in user._get_ui_hints()["action"]
+    )
     for pool in ui.backupTargets:
         assert (await Config.list_config_backups(script_id, user_id, pool.key))[
             "items"
@@ -159,16 +162,13 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        for route in ("/api/scripts", prefix):
-            launchers = await client.get(
-                f"{route}/zzzod/launchers",
-                params={"scriptId": script_id},
-                headers=headers,
-            )
-            assert launchers.status_code == launchers.json()["code"] == 200, (
-                launchers.text
-            )
-            assert launchers.json()["original_available"] is True
+        launchers = await client.get(
+            f"{prefix}/zzzod/launchers",
+            params={"scriptId": script_id},
+            headers=headers,
+        )
+        assert launchers.status_code == launchers.json()["code"] == 200, launchers.text
+        assert launchers.json()["original_available"] is True
 
         edit_script = await client.get(
             f"{prefix}/editor/script/{script_id}", headers=headers
@@ -223,7 +223,7 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
     assert not any(
         route.include_in_schema
         for route in ZzzOdAdapter.api_router.routes
-        if route.path.startswith(prefix)
+        if route.path.startswith(f"{prefix}/editor/")
     )
 
 

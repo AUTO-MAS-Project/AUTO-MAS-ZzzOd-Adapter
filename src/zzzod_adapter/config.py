@@ -19,12 +19,15 @@
 """绝区零一条龙托管和账号配置，沿用原有专项字段。"""
 
 import json
-from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import TYPE_CHECKING, Annotated, Any, Literal
-from uuid import UUID
 
-from auto_mas_core import DesktopSessionRunFields, ScriptEntry, UserEntry
+from auto_mas_core import (
+    DesktopSessionRunFields,
+    ScriptEntry,
+    UserEntry,
+    ui_visibility,
+)
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -44,17 +47,40 @@ from auto_mas_core.host.models_config_shared import (
     AccountRunFields,
     AccountRunStatusFields,
     AccountScriptHookFields,
-    _tag_last_status,
     none_as,
 )
 from auto_mas_core.host.utils import constants as _utils_constants
 from pydantic import Field, model_validator
+
+from .client_binding import AccountClientBinding, ClientBinding
+
+
+# 专项自行生成账号标签，不依赖宿主私有展示函数。
+def _tag_last_status(status: object) -> str:
+    """「上次」标签文案。存储值的默认是「未知」，但从没跑过的用户显示「未知」很怪，
+    页面上写成「未运行」；其余状态（成功 / 失败 / 运行中）原样。"""
+
+    text = str(status or "").strip()
+    return "未运行" if text in ("", "未知") else text
+
 
 if TYPE_CHECKING:
     from auto_mas_core.host.utils_common_config import restore as restore_sdk
 
 
 class ZzzOdUserConfig(UserEntry):
+    game: Annotated[
+        AccountClientBinding, ui(visibility=lambda entry: entry._game_visibility())
+    ] = Field(default_factory=AccountClientBinding)
+
+    def _game_visibility(self) -> UiVisibility:
+        script = self.parent.parent if self.parent is not None else None
+        return (
+            UiVisibility.SHOW
+            if script is not None and script.Game.Enabled
+            else UiVisibility.HIDE
+        )
+
     """绝区零一条龙账号配置（zzz-od 线，MaaEnd 式字段化账号配置）
 
     账号配置的事实源是本类的 配置字段（web 界面直接编辑，走通用
@@ -64,7 +90,9 @@ class ZzzOdUserConfig(UserEntry):
     痕迹）。原生（native）来源不使用字段配置，直接以 zzz-od 原生配置运行。
     """
 
-    ui_native_session = "config"
+    @ui_visibility("action.edit_native")
+    def _edit_native_visibility(self) -> UiVisibility:
+        return self.native_config_visibility()
 
     class DataFields(AccountRunFields, AccountRunStatusFields):
         LauncherLastGood: Annotated[
@@ -375,6 +403,14 @@ ZzzOdUserConfig.connect(
 
 
 class ZzzOdConfig(ScriptEntry):
+    game: Annotated[
+        ClientBinding,
+        ui(
+            visibility=lambda entry: (
+                UiVisibility.SHOW if entry.Game.Enabled else UiVisibility.HIDE
+            )
+        ),
+    ] = Field(default_factory=ClientBinding)
     "绝区零一条龙配置（zzz-od 线）"
 
     class GameFields(ConfigGroup):
@@ -489,19 +525,3 @@ class ZzzOdConfig(ScriptEntry):
             ),
             RESTORE_POOLS,
         )
-
-    async def prepare_script_removal(self) -> None:
-        from auto_mas_core import Config
-
-        from .api_service import get_service
-
-        await get_service(Config).recovery.prepare_script_removal(self)
-
-    def prepare_user_removal(
-        self, user_id: UUID
-    ) -> Callable[[], Awaitable[None]] | None:
-        from auto_mas_core import Config
-
-        from .api_service import get_service
-
-        return get_service(Config).recovery.prepare_user_removal(self, user_id)

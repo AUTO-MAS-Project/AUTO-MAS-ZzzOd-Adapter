@@ -2,13 +2,18 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime
 
 from auto_mas_core import TaskMode, UserExpander
+from auto_mas_core.devices.task import acquire_configured_device
+from auto_mas_core.host.core import GameManager, History
 from auto_mas_core.host.models_notification_report import TaskResultReport
+from auto_mas_core.host.models_schema import HistoryWrite
 from auto_mas_core.host.models_task import SessionSummary, TaskUserItem
 from auto_mas_core.host.utils import get_logger
 from auto_mas_core.log_flow import LogFlowTaskReport
+from auto_mas_core.services import wait_until_settled
 
 from .auto_proxy import ZzzOdAutoProxyWorker
 from .config import ZzzOdConfig, ZzzOdUserConfig
@@ -77,12 +82,12 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
             self.task_info.mode != TaskMode.AUTO_PROXY or entry.Info.RemainedDay != 0
         )
 
-    def build_worker(self, user, config):
+    def build_worker(self, user, config, *, device=None):
         match self.task_info.mode:
             case TaskMode.SCRIPT_CONFIG:
-                return ZzzOdConfigWorker(self, user, config)
+                return ZzzOdConfigWorker(self, user, config, device=device)
             case TaskMode.SCRIPT_VIEW:
-                return ZzzOdViewWorker(self, user, config)
+                return ZzzOdViewWorker(self, user, config, device=device)
             case TaskMode.AUTO_PROXY:
                 defer_shutdown = (
                     self._shutdowns.append
@@ -90,7 +95,7 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
                     else None
                 )
                 return ZzzOdAutoProxyWorker(
-                    self, user, config, defer_shutdown=defer_shutdown
+                    self, user, config, device=device, defer_shutdown=defer_shutdown
                 )
             case _:
                 raise ValueError("一条龙不支持当前执行模式")
@@ -118,12 +123,61 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
         if self._shutdowns and all(user.status in ("完成", "跳过") for user in users):
             await self._shutdowns[0]()
 
+    @asynccontextmanager
+    async def _lock_accounts(self, users):
+        remaining = dict.fromkeys(user.info.user_id for user in users)
+        if len(remaining) != len(users) or "default" in remaining:
+            raise ValueError("一条龙多实例运行需要不同的真实账号")
+        last_message = None
+        while True:
+            if self.task_info.info.status == "cancelled":
+                raise asyncio.CancelledError
+            async with AsyncExitStack() as locks:
+                locked = []
+                for user in users:
+                    if user.info.user_id not in remaining:
+                        continue
+                    entry = self.resolve_user(user)
+                    if entry is None:
+                        remaining.pop(user.info.user_id)
+                        await self.record_user_state(
+                            user, status="异常", reason="账号配置已删除或替换"
+                        )
+                        continue
+                    ticket = await entry.try_lock_x(cascade=True)
+                    if ticket is None:
+                        waiting = user
+                        break
+                    locks.push_async_callback(entry.unlock, ticket)
+                    if self.resolve_user(user) is not entry:
+                        remaining.pop(user.info.user_id)
+                        await self.record_user_state(
+                            user, status="异常", reason="账号配置已删除或替换"
+                        )
+                    elif not self.can_run_user(entry):
+                        remaining.pop(user.info.user_id)
+                        await self.record_user_state(
+                            user, status="跳过", reason="账号已禁用或剩余天数不足"
+                        )
+                    else:
+                        locked.append((user, entry))
+                else:
+                    yield tuple(locked)
+                    return
+            message = f"等待一条龙批次账号「{waiting.info.name}」释放配置锁。"
+            if message != last_message:
+                await self.script_info.append_log(message + "\n")
+                last_message = message
+            await asyncio.sleep(1)
+
     def _binding(self, entry: ZzzOdUserConfig):
-        return entry.game if entry.game.game_id != "-" else self.script_config.game
+        return (
+            self.script_config.game if entry.game.game_id == "@parent" else entry.game
+        )
 
     async def _run_group(self, users: tuple[TaskUserItem, ...]) -> None:
-        async with self.lock_user_group(users) as locked:
-            # 一轮一条龙只持有一个游戏设备的会话，其他设备按首次出现的顺序另起一轮。
+        async with self._lock_accounts(users) as locked:
+            # 每个设备独立完成一轮上游运行，显式继承和独立订阅分开处理。
             groups = {}
             for user, entry in locked:
                 binding = self._binding(entry)
@@ -131,7 +185,11 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
                 if reason:
                     await self.record_user_state(user, status="异常", reason=reason)
                 else:
-                    target = (binding.game_id, binding.device_id)
+                    target = (
+                        entry.game.game_id == "@parent",
+                        binding.game_id,
+                        binding.device_id,
+                    )
                     groups.setdefault(target, []).append((user, entry))
             for participants in groups.values():
                 await self._run_bound_group(participants)
@@ -145,14 +203,24 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
         self.script_info.current.index = lead.uid
         await self.script_info.commit()
         runs = tuple(user for user, _ in participants)
+        ticket = None
+        prepared = False
         try:
-            if self.game_session is not None:
-                await self.game_session.select(config)
+            if config.game.game_id == "@parent":
+                device = self.device
+            else:
+                ticket, device = await acquire_configured_device(
+                    config,
+                    subscriber_id=self.task_info.uid,
+                    usage=f"{self.script_info.info.name} / {lead.info.name}",
+                )
+            prepared = True
             await self.spawn(
                 ZzzOdAutoProxyWorker(
                     self,
                     lead,
                     config,
+                    device=device,
                     participants=runs,
                     defer_shutdown=self._shutdowns.append,
                 )
@@ -166,9 +234,25 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
             for user in runs:
                 if user.status in ("等待", "运行"):
                     await self.record_user_state(user, status="异常", reason=str(error))
+                    if not prepared:
+                        try:
+                            await History.record(
+                                HistoryWrite(
+                                    time=datetime.now().astimezone(),
+                                    username=user.info.name,
+                                    script_name=self.script_info.info.name,
+                                    status="error",
+                                    message=f"账号游戏资源准备失败，未进入一条龙批次：{error}",
+                                    logs=self.script_info.current.log + str(error),
+                                )
+                            )
+                        except Exception as failure:
+                            logger.warning(f"资源准备失败历史保存失败：{failure}")
         finally:
-            if self.game_session is not None:
-                await self.game_session.release_account()
+            if ticket is not None:
+                await wait_until_settled(
+                    asyncio.create_task(GameManager.unsubscribe(ticket))
+                )
 
         for user in runs:
             if user.status in ("等待", "运行"):

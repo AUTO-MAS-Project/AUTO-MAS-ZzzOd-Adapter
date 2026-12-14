@@ -580,6 +580,7 @@ logger = get_logger("托管管理 API")
     summary="获取 zzz-od 实例（账号）列表",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="get_zzzod_instances_api_api_scripts_zzzod_instances_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_instances_api(scriptId: str) -> ZzzOdInstancesOut:
@@ -614,6 +615,7 @@ async def get_zzzod_instances_api(scriptId: str) -> ZzzOdInstancesOut:
     summary="新建一条龙实例（直控实例管理）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="add_zzzod_instance_api_api_scripts_zzzod_instances_add_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def add_zzzod_instance_api(
@@ -643,6 +645,7 @@ async def add_zzzod_instance_api(
     summary="重命名一条龙实例（直控实例管理）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="rename_zzzod_instance_api_api_scripts_zzzod_instances_rename_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def rename_zzzod_instance_api(
@@ -674,6 +677,7 @@ async def rename_zzzod_instance_api(
     summary="切换实例是否参与「全部实例」运行（直控实例管理）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="set_zzzod_instance_active_in_od_api_api_scripts_zzzod_instances_active_in_od_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def set_zzzod_instance_active_in_od_api(
@@ -705,6 +709,7 @@ async def set_zzzod_instance_active_in_od_api(
     summary="把所选实例设为当前活跃（直控「选择即运行」）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="set_zzzod_active_instance_api_api_scripts_zzzod_instances_set_active_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def set_zzzod_active_instance_api(
@@ -736,6 +741,7 @@ async def set_zzzod_active_instance_api(
     summary="切换实例「运行前切换账号」（直控实例管理；一条龙原生能力）",
     response_model=ZzzOdInstancesOut,
     status_code=200,
+    operation_id="set_zzzod_instance_force_login_api_api_scripts_zzzod_instances_force_login_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def set_zzzod_instance_force_login_api(
@@ -767,6 +773,7 @@ async def set_zzzod_instance_force_login_api(
     summary="设置运行实例（原生来源；one_dragon.yml 全局 instance_run）",
     response_model=OutBase,
     status_code=200,
+    operation_id="set_zzzod_instance_run_mode_api_api_scripts_zzzod_instances_run_mode_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def set_zzzod_instance_run_mode_api(
@@ -1000,6 +1007,7 @@ async def restore_zzzod_recycle_api(
     summary="获取预备编队列表（名称 + 绑定配队方案）",
     response_model=ZzzOdTeamsOut,
     status_code=200,
+    operation_id="get_zzzod_teams_api_api_scripts_zzzod_teams_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_teams_api(
@@ -1040,6 +1048,7 @@ async def get_zzzod_teams_api(
     summary="整表保存预备编队（名称 + 绑定配队方案；成员按行保留）",
     response_model=ZzzOdTeamsSaveOut,
     status_code=200,
+    operation_id="save_zzzod_teams_api_api_scripts_zzzod_teams_save_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def save_zzzod_teams_api(
@@ -1086,6 +1095,7 @@ async def save_zzzod_teams_api(
     summary="获取一条龙任务目录",
     response_model=ZzzOdCatalogOut,
     status_code=200,
+    operation_id="get_zzzod_catalog_api_api_scripts_zzzod_catalog_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_catalog_api(scriptId: str) -> ZzzOdCatalogOut:
@@ -1117,6 +1127,7 @@ async def get_zzzod_catalog_api(scriptId: str) -> ZzzOdCatalogOut:
     summary="获取任务级配置（字段元数据 + 当前值）",
     response_model=ZzzOdAppConfigOut,
     status_code=200,
+    operation_id="get_zzzod_app_config_api_api_scripts_zzzod_app_config_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_app_config_api(
@@ -1157,6 +1168,7 @@ async def get_zzzod_app_config_api(
     summary="获取任务计划的动态选项（副本级联树/配队方案/挑战配置）",
     response_model=ZzzOdTaskOptionsOut,
     status_code=200,
+    operation_id="get_zzzod_task_options_api_api_scripts_zzzod_options_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_task_options_api(scriptId: str, appId: str) -> ZzzOdTaskOptionsOut:
@@ -1192,6 +1204,7 @@ async def get_zzzod_task_options_api(scriptId: str, appId: str) -> ZzzOdTaskOpti
     summary="保存任务级配置（绑定槽；直控传 instanceIdx 直接写原生实例）",
     response_model=ZzzOdAppConfigOut,
     status_code=200,
+    operation_id="save_zzzod_app_config_api_api_scripts_zzzod_app_config_save_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def save_zzzod_app_config_api(
@@ -1238,6 +1251,7 @@ async def save_zzzod_app_config_api(
     summary="获取实例原生配置（直控页面表单数据）",
     response_model=ZzzOdNativeConfigOut,
     status_code=200,
+    operation_id="get_zzzod_native_config_api_api_scripts_zzzod_native_config_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_native_config_api(
@@ -1284,6 +1298,7 @@ async def get_zzzod_native_config_api(
     summary="保存实例原生配置（原生来源模式直接写回一条龙原始 YAML）",
     response_model=ZzzOdNativeConfigOut,
     status_code=200,
+    operation_id="save_zzzod_native_config_api_api_scripts_zzzod_native_config_save_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def save_zzzod_native_config_api(
@@ -1302,9 +1317,7 @@ async def save_zzzod_native_config_api(
             tasks=[t.model_dump() for t in script.tasks]
             if script.tasks is not None
             else None,
-            task_order=list(script.taskOrder)
-            if script.taskOrder is not None
-            else None,
+            task_order=list(script.taskOrder) if script.taskOrder is not None else None,
             expected_task_order=list(script.expectedTaskOrder)
             if script.expectedTaskOrder is not None
             else None,
@@ -1368,6 +1381,7 @@ async def save_zzzod_native_config_api(
     summary="获取一条龙两种启动器的安装情况与默认项",
     response_model=ZzzOdLauncherOut,
     status_code=200,
+    operation_id="get_zzzod_launchers_api_api_scripts_zzzod_launchers_get",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def get_zzzod_launchers_api(scriptId: str) -> ZzzOdLauncherOut:
@@ -1395,6 +1409,7 @@ async def get_zzzod_launchers_api(scriptId: str) -> ZzzOdLauncherOut:
     summary="基于一条龙已有实例快速生成当前账号配置（覆盖前自动归档当前配置）",
     response_model=ZzzOdImportOut,
     status_code=200,
+    operation_id="import_zzzod_config_api_api_scripts_zzzod_import_post",
     openapi_extra={"x-auto-mas-mcp": True},
 )
 async def import_zzzod_config_api(
