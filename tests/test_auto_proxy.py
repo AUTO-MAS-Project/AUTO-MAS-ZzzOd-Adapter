@@ -405,7 +405,7 @@ async def test_worker_persists_result_or_restores_on_cancel(
         if cancel:
             assert user.status == "已取消"
             assert account.Data.ProxyTimes == 0
-            assert account.Info.RemainedDay == 3
+            assert account.info.remained_day == 3
         elif (i == 1 and (fail_second or fault == "group-restore-failed")) or fault in (
             "restore-failed",
             "view-restore-failed",
@@ -413,11 +413,11 @@ async def test_worker_persists_result_or_restores_on_cancel(
         ):
             assert user.status == "异常"
             assert account.Data.ProxyTimes == 0
-            assert account.Info.RemainedDay == 3
+            assert account.info.remained_day == 3
             assert account.Data.LastProxyStatus == "失败"
         else:
             assert user.status == "完成"
             assert account.Data.ProxyTimes == 1
-            assert account.Info.RemainedDay == 2
+            assert account.info.remained_day == 2
     if not cancel and not failed_count:
         assert accounts[0].Data.LauncherLastGood == "集成"

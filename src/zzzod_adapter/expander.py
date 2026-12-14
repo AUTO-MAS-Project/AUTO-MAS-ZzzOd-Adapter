@@ -57,7 +57,7 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
                 )
                 await user.record_log_analysis(summary)
                 if isinstance(entry, ZzzOdUserConfig):
-                    log_report.record(user, entry.Notify.PushLogMode, summary)
+                    log_report.record(user, entry.notify.push_log_mode, summary)
             await log_report.send(
                 title=f"{now:%m-%d} | {name}的自动代理任务报告",
                 report=TaskResultReport.from_message(
@@ -79,7 +79,7 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
 
     def can_run_user(self, entry):
         return super().can_run_user(entry) and (
-            self.task_info.mode != TaskMode.AUTO_PROXY or entry.Info.RemainedDay != 0
+            self.task_info.mode != TaskMode.AUTO_PROXY or entry.info.remained_day != 0
         )
 
     def build_worker(self, user, config, *, device=None):
@@ -112,7 +112,7 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
         direct = []
         for user in users:
             entry = self.resolve_user(user)
-            if isinstance(entry, ZzzOdUserConfig) and entry.Info.Base != "native":
+            if isinstance(entry, ZzzOdUserConfig) and entry.info.mode != "native":
                 inject.append(user)
             else:
                 direct.append(user)

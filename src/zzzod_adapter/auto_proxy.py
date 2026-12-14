@@ -574,14 +574,14 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         for user_item in self._task_users:
             uid = uuid.UUID(user_item.user_id)
             cfg = self._account_configs[uid]
-            if not cfg.Info.Status:
+            if not cfg.info.enabled:
                 continue
             if user_uses_native_base(cfg):
                 logger.warning(
                     f"账号 {user_item.name} 为原生来源配置, 不参与注入运行（原生裸跑由调度单独分派）"
                 )
                 continue
-            if cfg.Info.RemainedDay == 0:
+            if cfg.info.remained_day == 0:
                 await user_item.set_state(status="跳过")
                 continue
             if limit != 0 and cfg.Data.ProxyTimes >= limit:
@@ -602,8 +602,8 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
             guarded: list[tuple[TaskUserItem, ZzzOdUserConfig, list[dict]]] = []
             for user_item, cfg, apps in candidates:
                 if (
-                    str(cfg.Info.Id or "").strip()
-                    and str(cfg.Info.Password or "").strip()
+                    str(cfg.info.id or "").strip()
+                    and str(cfg.info.password or "").strip()
                 ):
                     guarded.append((user_item, cfg, apps))
                     continue
@@ -723,11 +723,11 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         force_login = False
         if len(slots) == 1:
             first_user = next(iter(self._slot_users.values()))[1]
-            force_login = bool(str(first_user.Info.Id or "").strip())
+            force_login = bool(str(first_user.info.id or "").strip())
 
         write_instance_view(
             self.script_root_path,
-            [(slot, f"MAS-{self._slot_users[slot][1].Info.Name}") for slot, _ in slots],
+            [(slot, f"MAS-{self._slot_users[slot][1].info.name}") for slot, _ in slots],
             active_idx=slots[0][0],
             instance_run=INSTANCE_RUN_ALL if len(slots) > 1 else INSTANCE_RUN_CURRENT,
             force_login=force_login,
@@ -776,9 +776,9 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         if self.base in (CONFIG_BASE_SHARED, CONFIG_BASE_INDEPENDENT):
             # 同托管账号名唯一（绑定槽名与统计都依赖名字区分）
             names = [
-                str(cfg.Info.Name or "").strip()
+                str(cfg.info.name or "").strip()
                 for cfg in self._account_configs.values()
-                if cfg.Info.Status
+                if cfg.info.enabled
             ]
             duplicates = sorted({n for n in names if names.count(n) > 1})
             if duplicates:
@@ -798,7 +798,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 ):
                     await self.cur_user_item.set_state(status="跳过")
                     return "今日代理次数已达上限, 跳过该账号"
-                if self.cur_user_config.Info.RemainedDay == 0:
+                if self.cur_user_config.info.remained_day == 0:
                     await self.cur_user_item.set_state(status="跳过")
                     return "账号剩余天数为 0, 跳过该账号"
         else:
@@ -988,7 +988,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
 
         # 启动器选择：原生来源/用户统一按配置——自动=优先上次成功项，原始/集成=固定
         # 对应项（未安装回退可用项）；原生来源默认「自动」时行为等同原强绑定默认顺序
-        self._launcher_mode = str(self.cur_user_config.Info.LauncherMode or "自动")
+        self._launcher_mode = str(self.cur_user_config.info.launcher_mode or "自动")
         self.launcher_exe_path, self._launcher_label = resolve_launcher(
             self.script_root_path,
             self._launcher_mode,
@@ -1318,7 +1318,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 result = replace(summary, nodes=log_nodes.for_account(target.slots))
                 await target.run.record_log_analysis(result)
                 if report is not None:
-                    report.record(target.run, target.entry.Notify.PushLogMode, result)
+                    report.record(target.run, target.entry.notify.push_log_mode, result)
             except Exception as error:
                 logger.opt(exception=True).warning(f"提交一条龙节点详情失败：{error}")
 
@@ -1579,8 +1579,8 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
         """代理成功的数据写回三步（单实例与多实例路径共用）：
         首次代理扣剩余天数 → 累计次数 → 落「成功」状态。"""
 
-        if cfg.Data.ProxyTimes == 0 and cfg.Info.RemainedDay != -1:
-            cfg.Info.RemainedDay = cfg.Info.RemainedDay - 1
+        if cfg.Data.ProxyTimes == 0 and cfg.info.remained_day != -1:
+            cfg.info.remained_day = cfg.info.remained_day - 1
             await cfg.commit()
         cfg.Data.ProxyTimes = cfg.Data.ProxyTimes + 1
         await cfg.commit()
@@ -1946,15 +1946,18 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
 
     async def run_user_scripts_before(self) -> None:
         self._user_scripts_started = True
-        if self.cur_user_config.Info.IfScriptBeforeTask:
+        if self.cur_user_config.info.if_script_before_task:
             await execute_script_task(
-                self.cur_user_config.Info.ScriptBeforeTask, "脚本前任务"
+                self.cur_user_config.info.script_before_task, "脚本前任务"
             )
 
     async def run_user_scripts_after(self) -> None:
-        if self._user_scripts_started and self.cur_user_config.Info.IfScriptAfterTask:
+        if (
+            self._user_scripts_started
+            and self.cur_user_config.info.if_script_after_task
+        ):
             await execute_script_task(
-                self.cur_user_config.Info.ScriptAfterTask, "脚本后任务"
+                self.cur_user_config.info.script_after_task, "脚本后任务"
             )
 
     def is_log_stalled(self, latest_time: datetime, *, minutes: int) -> bool:

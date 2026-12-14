@@ -143,9 +143,10 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
         ("mas", "user"),
         ("onedragon", "script"),
     ]
-    assert any(
-        hint["field"] == "edit_native" and hint["editable"]
-        for hint in user._get_ui_hints()["action"]
+    assert "ScriptConfig" in user.info.supported_modes
+    assert all(
+        hint["field"] != "edit_native"
+        for hint in user._get_ui_hints().get("action", [])
     )
     for pool in ui.backupTargets:
         assert (await Config.list_config_backups(script_id, user_id, pool.key))[
@@ -175,7 +176,7 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
         )
         assert edit_script.json() == {
             "rootPath": str(installation),
-            "users": [{"value": user_id, "label": user.Info.Name}],
+            "users": [{"value": user_id, "label": user.info.name}],
         }
 
         edit_user = await client.get(
@@ -191,7 +192,7 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
             json={**ids, "data": {"Info": {"Base": "native"}}},
         )
         assert result.status_code == result.json()["code"] == 200, result.text
-        assert user.Info.IfQuickConfig is False
+        assert user.info.if_quick_config is False
         assert (
             await client.get(
                 f"{prefix}/editor/user/{script_id}/{user_id}", headers=headers
@@ -217,7 +218,7 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
             json={**ids, "data": {"OneDragon": {"AfterDone": "无"}}},
         )
         assert result.status_code == result.json()["code"] == 200, result.text
-        assert user.Info.Base == "independent"
+        assert user.info.mode == "independent"
         assert user.OneDragon.AfterDone == "无"
 
     assert not any(

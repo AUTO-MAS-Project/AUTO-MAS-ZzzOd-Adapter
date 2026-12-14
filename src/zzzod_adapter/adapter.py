@@ -25,7 +25,7 @@ def _desktop_session_reason(
 
 
 def _new_user_defaults() -> dict:
-    return {"Info": {"Base": "native", "IfQuickConfig": False}}
+    return {"info": {"mode": "native", "if_quick_config": False}}
 
 
 _user_defaults = (
