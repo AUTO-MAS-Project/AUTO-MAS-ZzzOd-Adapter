@@ -75,7 +75,7 @@ async def test_worker_persists_result_or_restores_on_cancel(
         monkeypatch.setattr(config_manager, "_collections", collections)
         games = ConfigCollection.build([GameEntry], name="games")
         await games.activate()
-        game_id = games.add(GameEntry)
+        game_id = games.add(GameEntry, payload={"info": {"type": "client"}})
         await games.commit()
     scripts = ConfigCollection.build([ZzzOdConfig])
     await scripts.activate()

@@ -23,9 +23,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from auto_mas_core import (
-    AccountGameBinding,
     DesktopSessionRunFields,
-    GameBinding,
     ScriptEntry,
     UserEntry,
     ui_visibility,
@@ -54,6 +52,8 @@ from auto_mas_core.host.models_config_shared import (
 from auto_mas_core.host.utils import constants as _utils_constants
 from pydantic import Field, model_validator
 
+from .client_binding import AccountClientBinding, ClientBinding
+
 
 # 专项自行生成账号标签，不依赖宿主私有展示函数。
 def _tag_last_status(status: object) -> str:
@@ -70,8 +70,8 @@ if TYPE_CHECKING:
 
 class ZzzOdUserConfig(UserEntry):
     game: Annotated[
-        AccountGameBinding, ui(visibility=lambda entry: entry._game_visibility())
-    ] = Field(default_factory=AccountGameBinding)
+        AccountClientBinding, ui(visibility=lambda entry: entry._game_visibility())
+    ] = Field(default_factory=AccountClientBinding)
 
     def _game_visibility(self) -> UiVisibility:
         script = self.parent.parent if self.parent is not None else None
@@ -404,13 +404,13 @@ ZzzOdUserConfig.connect(
 
 class ZzzOdConfig(ScriptEntry):
     game: Annotated[
-        GameBinding,
+        ClientBinding,
         ui(
             visibility=lambda entry: (
                 UiVisibility.SHOW if entry.Game.Enabled else UiVisibility.HIDE
             )
         ),
-    ] = Field(default_factory=GameBinding)
+    ] = Field(default_factory=ClientBinding)
     "绝区零一条龙配置（zzz-od 线）"
 
     class GameFields(ConfigGroup):
