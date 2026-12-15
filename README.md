@@ -1,16 +1,25 @@
 <!-- auto-mas:i18n
 {
   "display_name_i18n": {
+    "de_DE": "Zenless Zone Zero OneDragon",
+    "sv_SE": "Zenless Zone Zero OneDragon",
+    "zh_TW": "絕區零一條龍專項",
     "zh_CN": "绝区零一条龙专项",
     "en": "Zenless Zone Zero OneDragon",
     "ja": "ゼンレスゾーンゼロ OneDragon"
   },
   "description_i18n": {
+    "de_DE": "Zenless Zone Zero OneDragon-Adapter für verwaltete Skripte, Kontokonfiguration, automatische Ausführungen und Wiederherstellung aus Sicherungen.",
+    "sv_SE": "Zenless Zone Zero OneDragon-adapter för hanterade skript, kontoinställningar, automatiska körningar och återställning från säkerhetskopior.",
+    "zh_TW": "絕區零一條龍專項介面卡，支援託管、帳號配置、自動代理和備份恢復。",
     "zh_CN": "绝区零一条龙专项适配器，支持托管、账号配置、自动代理和备份恢复。",
     "en": "Zenless Zone Zero OneDragon adapter for managed scripts, account configuration, automated runs, and backup recovery.",
     "ja": "ゼンレスゾーンゼロ OneDragon の管理、アカウント設定、自動実行、バックアップ復元に対応するアダプターです。"
   },
   "tags_i18n": {
+    "de_DE": ["Skriptadapter","Zenless Zone Zero"],
+    "sv_SE": ["Skriptadapter","Zenless Zone Zero"],
+    "zh_TW": ["專項適配","絕區零"],
     "zh_CN": ["专项适配", "绝区零"],
     "en": ["Script adapter", "Zenless Zone Zero"],
     "ja": ["専用アダプター", "ゼンレスゾーンゼロ"]
