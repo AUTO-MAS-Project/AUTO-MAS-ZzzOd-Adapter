@@ -1,9 +1,11 @@
 """将插件配置、执行器和专项路由注册到 MAS。"""
 
 from dataclasses import fields
-from typing import Literal
+from pathlib import Path
+from uuid import UUID
 
 from auto_mas_core import Config, ScriptAdapterPlugin, ScriptEntry, ScriptTypeDecl
+from auto_mas_core.adapters.script import ExecutionSessionCheckContext
 from fastapi import APIRouter
 
 from .api import panel_router, router
@@ -18,10 +20,20 @@ _api.include_router(router, prefix="/api/plugin/zzzod_adapter", tags=["脚本管
 _api.include_router(panel_router, prefix="/api/plugin/zzzod_adapter")
 
 
-def _desktop_session_reason(
-    _config: ScriptEntry, elevated: bool
-) -> Literal["admin_required"] | None:
-    return None if elevated else "admin_required"
+def _execution_session_reason(
+    _config: ScriptEntry, context: ExecutionSessionCheckContext
+) -> None:
+    return None
+
+
+def _used_slots(script: ScriptEntry, user_ids: frozenset[str]) -> set[int]:
+    from .slots import collect_used_slot_idxs
+
+    return collect_used_slot_idxs(
+        Path(script.Info.RootPath),
+        scripts=Config.ScriptConfig,
+        exclude_uids={UUID(uid) for uid in user_ids},
+    )
 
 
 def _new_user_defaults() -> dict:
@@ -44,7 +56,8 @@ class ZzzOdAdapter(ScriptAdapterPlugin):
         user_type=ZzzOdUserConfig,
         expander_class=ZzzOdExpander,
         activity_game="zenless",
-        desktop_session_check=_desktop_session_reason,
+        execution_session_check=_execution_session_reason,
+        execution_session_used_slots=_used_slots,
         restore_pools=tuple(RESTORE_POOLS),
         **_user_defaults,
     )
