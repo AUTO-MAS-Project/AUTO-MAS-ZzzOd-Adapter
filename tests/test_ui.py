@@ -35,7 +35,7 @@ BINDINGS = [
     ("setup", "ZzzOd", "script"),
     ("user", "ZzzOd", "user"),
 ]
-LOCALES = ("zh-CN", "en-US", "ja-JP")
+LOCALES = ("zh-CN", "zh-TW", "en-US", "ja-JP", "de-DE", "sv-SE")
 WAVE_2_MESSAGES = {
     "accountRequiredTip",
     "directTasksDesc",
@@ -243,7 +243,7 @@ def test_panel_locales_have_matching_keys():
         json.loads((PACKAGE / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
         for locale in LOCALES
     ]
-    assert catalogs[0].keys() == catalogs[1].keys() == catalogs[2].keys()
+    assert all(catalog.keys() == catalogs[0].keys() for catalog in catalogs[1:])
 
 
 def test_panel_sources_use_host_dropdowns_and_translations():

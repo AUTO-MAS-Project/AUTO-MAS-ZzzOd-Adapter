@@ -2,7 +2,7 @@
 import { computed, onMounted, onScopeDispose, onUnmounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { QuestionCircleOutlined, SettingOutlined } from '@ant-design/icons-vue'
-import { BasicInfoBlock, ConfigSourceBlock, NotifyBlock, ScriptHooksBlock } from '@auto-mas/blocks'
+import { BasicInfoBlock, ConfigSourceBlock, GameBindingBlock, NotifyBlock, ScriptHooksBlock } from '@auto-mas/blocks'
 import { FieldLabelWithHint, NoData, SectionCard } from '@auto-mas/ui'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import { translatePanelLabel } from '../../shared/panelLabels'
@@ -1047,6 +1047,8 @@ onUnmounted(() => {
         </a-row>
       </template>
     </BasicInfoBlock>
+
+    <GameBindingBlock :panel="panel" />
 
     <a-form v-if="hasRoot" layout="vertical" class="zzzod-panel">
       <SectionCard variant="plain" :title="t('launchArgsTitle')">
