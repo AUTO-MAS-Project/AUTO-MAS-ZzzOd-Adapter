@@ -76,7 +76,7 @@ const configModeOptions = computed(() => [
     value: 'shared',
     title: t('configModeShared'),
     description: t('configModeSharedDesc'),
-    icon: 'database',
+    icon: 'database' as const,
     disabled: true,
     disabledReason: t('scriptModeDisabled'),
   },
@@ -84,13 +84,13 @@ const configModeOptions = computed(() => [
     value: 'independent',
     title: t('configModeIndependent'),
     description: t('configModeIndependentDesc'),
-    icon: 'database',
+    icon: 'database' as const,
   },
   {
     value: 'native',
     title: t('configModeNative'),
     description: t('configModeNativeDesc'),
-    icon: 'setting',
+    icon: 'setting' as const,
   },
 ])
 const configModeAlert = computed(() =>

@@ -187,12 +187,15 @@ async def test_editor_surfaces_and_scoped_routes(editor_host, tmp_path, monkeypa
             "base": "independent",
         }
 
+        user.OneDragon.AppList = '[{"app_id": "daily", "enabled": true}]'
+        await user.commit()
         result = await client.post(
             "/api/scripts/user/update",
             json={**ids, "data": {"Info": {"Base": "native"}}},
         )
         assert result.status_code == result.json()["code"] == 200, result.text
         assert user.info.if_quick_config is False
+        assert user.OneDragon.AppList == "[]"
         assert (
             await client.get(
                 f"{prefix}/editor/user/{script_id}/{user_id}", headers=headers

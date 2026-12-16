@@ -408,6 +408,9 @@ class ZzzOdUserConfig(UserEntry):
             or _utils_constants.normalize_base_source(info.get("mode")) != "native"
         ):
             return data
+        # 宿主校验差量时会用已有分组补齐未提交的字段，切换来源的清理由信号执行。
+        if isinstance(data.get("OneDragon"), cls.OneDragonFields):
+            return data
         normalized = deepcopy(data)
         normalized["info"]["if_quick_config"] = False
         normalized.setdefault("OneDragon", {})["AppList"] = "[]"
@@ -424,9 +427,13 @@ class ZzzOdUserConfig(UserEntry):
     async def apply_config_source(
         user: "ZzzOdUserConfig", event: FieldChangeEvent
     ) -> None:
-        if event.value == "native" and user.info.if_quick_config:
+        if event.value != "native":
+            return
+        if user.info.if_quick_config:
             user.info.if_quick_config = False
-            await user.commit()
+        if user.OneDragon.AppList != "[]":
+            user.OneDragon.AppList = "[]"
+        await user.commit()
 
 
 ZzzOdUserConfig.connect(
