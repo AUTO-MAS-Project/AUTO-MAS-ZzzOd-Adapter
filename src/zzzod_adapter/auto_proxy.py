@@ -64,7 +64,6 @@ from auto_mas_core.host.utils import (
     wait_process_window_ready,
 )
 from auto_mas_core.host.utils_common_process_runner import create_subprocess
-from auto_mas_core.host.utils_common_process_session import desktop_process_target
 from auto_mas_core.log_flow import LogAnalysis, LogMonitor, analyze_logs
 
 from .config import ZzzOdUserConfig
@@ -434,7 +433,17 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
     ):
         super().__init__(expander, user, config, device=device)
         self.script_config = expander.script_config
-        self._account_configs = self.script_config.users
+        self._used_slots = expander.used_slots
+        self._account_configs = (
+            self.script_config.users
+            if self._used_slots is None
+            else {
+                uuid.UUID(uid): entry
+                for uid, entry in expander.group_entries.items()
+            }
+        )
+        if self._used_slots is not None:
+            self._account_configs[uuid.UUID(user.info.user_id)] = config
         self._task_users = tuple(participants) if participants is not None else (user,)
         self._grouped = participants is not None
         self.cur_user_item = user
@@ -653,21 +662,25 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
             archive_onedragon_backup(self.script_root_path)
         except Exception as e:
             logger.opt(exception=True).warning(f"归档 ZZZ-OD 原生配置快照失败: {e}")
-        # 孤儿槽回收：一条龙注册表里没有、也没有任何 ZzzOd 用户绑定的
-        # config/NN 是「分配过、用户/脚本已删」的残留——GUI 看不见也删不掉，
-        # 不收就永久占号。放在 ensure_user_slot 之前：腾出的号本轮即可复用；
-        # 原生配置快照已归档在前，回收后仍可找回（整目录拷贝+删除，线程里跑）
-        await asyncio.to_thread(
-            recycle_unbound_slots,
-            self.script_root_path,
-            scripts=Config.ScriptConfig,
-            exclude_script_id=self.script_info.script_id,
-        )
-        used_idxs = collect_used_slot_idxs(
-            self.script_root_path,
-            scripts=Config.ScriptConfig,
-            exclude_uids={uuid.UUID(u.user_id) for u, _, _ in users},
-        )
+        if self._used_slots is not None:
+            # 执行器仅持有本批账号。归属从主机读取，自动回收留给拥有完整台账的主机。
+            used_idxs = await self._used_slots([str(u.user_id) for u, _, _ in users])
+        else:
+            # 孤儿槽回收：一条龙注册表里没有、也没有任何 ZzzOd 用户绑定的
+            # config/NN 是「分配过、用户/脚本已删」的残留——GUI 看不见也删不掉，
+            # 不收就永久占号。放在 ensure_user_slot 之前：腾出的号本轮即可复用；
+            # 原生配置快照已归档在前，回收后仍可找回（整目录拷贝+删除，线程里跑）
+            await asyncio.to_thread(
+                recycle_unbound_slots,
+                self.script_root_path,
+                scripts=Config.ScriptConfig,
+                exclude_script_id=self.script_info.script_id,
+            )
+            used_idxs = collect_used_slot_idxs(
+                self.script_root_path,
+                scripts=Config.ScriptConfig,
+                exclude_uids={uuid.UUID(u.user_id) for u, _, _ in users},
+            )
 
         for user_item, cfg, apps in users:
             slot = await ensure_user_slot(
@@ -1908,8 +1921,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
                 self._defer_shutdown(self._schedule_shutdown)
 
     async def _schedule_shutdown(self) -> None:
-        if desktop_process_target.get() is not None:
-            await self._push_dispatch_log("桌面分身任务已完成，已跳过本机关机")
+        if self._used_slots is not None:
             return
         shutdown_error = ""
         try:

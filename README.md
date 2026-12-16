@@ -46,7 +46,7 @@
 
 宿主切换已合入 [AUTO-MAS #2177](https://github.com/AUTO-MAS-Project/AUTO-MAS/pull/2177)。需要回退到内置专项版本时，先停止 MAS，再恢复同一时点的备份配置和数据库。
 
-1.0.0b1 需要 `auto-mas-core==5.10.0b2.dev3`。源码联调使用提供统一配置入口和 LogFlow 节点接口的宿主。[LogFlow #2072](https://github.com/AUTO-MAS-Project/AUTO-MAS/pull/2072)
+1.0.0b1 需要 `auto-mas-core==5.10.0b2.dev4`。源码联调使用提供统一配置入口和 LogFlow 节点接口的宿主。[LogFlow #2072](https://github.com/AUTO-MAS-Project/AUTO-MAS/pull/2072)
 
 ## 上线验收
 

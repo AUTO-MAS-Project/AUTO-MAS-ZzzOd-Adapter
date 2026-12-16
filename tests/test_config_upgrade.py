@@ -3,6 +3,8 @@
 from uuid import UUID
 
 import pytest
+from auto_mas_core.adapters.script import ExecutionSessionCheckContext
+from auto_mas_core.execution_session import ExecutionSessionSpec
 from auto_mas_core.host.config import ConfigCollection, config_manager
 from auto_mas_core.host.utils import IS_WINDOWS, dpapi_encrypt
 
@@ -10,11 +12,23 @@ from zzzod_adapter.adapter import ZzzOdAdapter
 from zzzod_adapter.config import ZzzOdConfig
 
 
-def test_desktop_session_permission_and_default():
+@pytest.mark.asyncio
+async def test_execution_session_permission_and_default():
     config = ZzzOdConfig.build()
-    assert config.Run.ExecutionSession == "main"
-    assert ZzzOdAdapter.decl.desktop_session_reason(config, False) == "admin_required"
-    assert ZzzOdAdapter.decl.desktop_session_reason(config, True) is None
+    assert config.execution_session.target == "main"
+    child = ExecutionSessionSpec(kind="child_session")
+    assert (
+        await ZzzOdAdapter.decl.execution_session_reason(
+            config, ExecutionSessionCheckContext(child)
+        )
+        is None
+    )
+    assert (
+        await ZzzOdAdapter.decl.execution_session_reason(
+            config, ExecutionSessionCheckContext(child)
+        )
+        is None
+    )
 
 
 @pytest.mark.asyncio
@@ -41,7 +55,7 @@ async def test_activate_legacy_accounts(monkeypatch, credentials):
     uid = UUID("1babee9d-5a64-4d33-b9a3-702bf5fb7ced")
     payload = {
         "Info": {"Name": "Old manager"},
-        "Run": {"ExecutionSession": "desktop"},
+        "execution_session": {"target": "child_session"},
         "UserData": {
             "order": [{"uid": str(uid), "type": "ZzzOdUserConfig"}],
             "data": {
@@ -68,7 +82,7 @@ async def test_activate_legacy_accounts(monkeypatch, credentials):
     config = ZzzOdConfig.build(payload=payload)
     await config.activate()
     assert config.info.name == "Old manager"
-    assert config.Run.ExecutionSession == "desktop"
+    assert config.execution_session.target == "child_session"
     assert [entry.uid for entry in config.users.values()] == [uid]
     user = config.users[uid]
     assert user.info.name == "Old account"
@@ -89,7 +103,7 @@ async def test_activate_legacy_accounts(monkeypatch, credentials):
         assert saved["password"] == cipher
     reloaded = ZzzOdConfig.build(payload=persisted)
     await reloaded.activate()
-    assert reloaded.Run.ExecutionSession == "desktop"
+    assert reloaded.execution_session.target == "child_session"
     assert reloaded.users[uid].info.slot_idx == 1001
     assert reloaded.users[uid].notify.push_log_mode == "逐条"
     if credentials is not None:
