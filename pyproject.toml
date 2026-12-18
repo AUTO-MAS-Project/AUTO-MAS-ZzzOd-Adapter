@@ -15,8 +15,8 @@ keywords = ["auto-mas-plugin", "auto-mas-id:zzzod_adapter"]
 dependencies = ["auto-mas-core==5.10.0b2.dev4"]
 
 [project.urls]
-Repository = "https://github.com/AUTO-MAS-Project/AUTO-MAS-ZzzOd-Adapter"
-Changelog = "https://github.com/AUTO-MAS-Project/AUTO-MAS-ZzzOd-Adapter/blob/HEAD/CHANGELOG.md"
+Repository = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-zzzod"
+Changelog = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-zzzod/blob/HEAD/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]
