@@ -109,9 +109,16 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
             self.account_scope = scope
 
     def can_run_user(self, entry):
-        return super().can_run_user(entry) and (
+        admitted = super().can_run_user(entry) and (
             self.task_info.mode != TaskMode.AUTO_PROXY or entry.Info.RemainedDay != 0
         )
+        if admitted and isinstance(entry, ZzzOdUserConfig) and entry.is_locked:
+            # L3 检查已锁账号的准入后才准备设备，设备失败可能没有 worker。
+            index = self.script_info.current.index
+            user = self.script_info.users.get(index) if index is not None else None
+            if user is not None and user.info.user_id == str(entry.uid):
+                self._remember_report_mode(user, entry)
+        return admitted
 
     def build_worker(self, user, config, *, device=None):
         match self.task_info.mode:

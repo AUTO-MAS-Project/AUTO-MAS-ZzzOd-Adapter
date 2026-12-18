@@ -519,3 +519,57 @@ async def test_missing_node_report_uses_run_account_mode(
     report.assert_awaited_once()
     payload = report.await_args.kwargs["report"]
     assert payload.result.count("⚠️ 节点采集不完整") == (mode != "关闭")
+
+
+async def test_device_failure_preserves_locked_report_mode(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    scripts = ConfigCollection.build([ZzzOdConfig])
+    await scripts.activate()
+    sid = scripts.add(ZzzOdConfig, payload={"Game": {"Enabled": True}})
+    await scripts.commit()
+    script = scripts[sid]
+    task = TaskItem()
+    await task.activate()
+    rid = task.scripts.add(TaskScriptItem, payload={"info": {"script_id": str(sid)}})
+    await task.scripts.commit()
+    run = task.scripts[rid]
+    entries = []
+    users = []
+    for mode in ("汇总", "关闭"):
+        uid = script.users.add(
+            ZzzOdUserConfig,
+            payload={
+                "game": {"game_id": "-"},
+                "Info": {"RemainedDay": 3},
+                "Notify": {"PushLogMode": mode},
+            },
+        )
+        await script.users.commit()
+        entries.append(script.users[uid])
+        urid = run.users.add(TaskUserItem, payload={"info": {"user_id": str(uid)}})
+        await run.users.commit()
+        users.append(run.users[urid])
+
+    async def unavailable(entry, **_kwargs):
+        assert entry.is_locked
+        if entry is entries[1]:
+            assert not entries[0].is_locked
+            entries[0].Notify.PushLogMode = "关闭"
+            await entries[0].commit()
+        raise ValueError("模拟设备不可用")
+
+    from app.task import user_expander as dispatch
+
+    monkeypatch.setattr(dispatch, "acquire_configured_device", unavailable)
+    monkeypatch.setattr(dispatch, "record_resource_failure", AsyncMock())
+    report = AsyncMock()
+    monkeypatch.setattr("app.core.Notify.push_proxy_result", report)
+    expander = ZzzOdExpander(run, script)
+    await expander.prepare()
+    await expander.dispatch_users(tuple(users))
+    await expander.finish()
+
+    assert [user.status for user in users] == ["异常", "异常"]
+    assert entries[0].Notify.PushLogMode == "关闭"
+    report.assert_awaited_once()
+    assert report.await_args.kwargs["report"].result.count("⚠️ 节点采集不完整") == 1
