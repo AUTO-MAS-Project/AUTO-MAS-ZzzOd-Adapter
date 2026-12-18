@@ -438,8 +438,7 @@ class ZzzOdAutoProxyWorker(AutoProxyWorker):
             self.script_config.users
             if self._used_slots is None
             else {
-                uuid.UUID(uid): entry
-                for uid, entry in expander.group_entries.items()
+                uuid.UUID(uid): entry for uid, entry in expander.group_entries.items()
             }
         )
         if self._used_slots is not None:
