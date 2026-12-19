@@ -279,10 +279,7 @@ def _parse_plugin_dir(directory: Path) -> dict | None:
             ):
                 continue
             for method in cls.body:
-                if (
-                    not isinstance(method, ast.FunctionDef)
-                    or method.name != "__init__"
-                ):
+                if not isinstance(method, ast.FunctionDef) or method.name != "__init__":
                     continue
                 for statement in method.body:
                     if isinstance(statement, ast.AnnAssign):
@@ -332,7 +329,9 @@ def _parse_plugin_dir(directory: Path) -> dict | None:
             "is_plugin": True,
         }
     except Exception as exc:
-        logger.warning(f"插件声明读取失败，跳过该插件并继续内置任务：{directory}: {exc}")
+        logger.warning(
+            f"插件声明读取失败，跳过该插件并继续内置任务：{directory}: {exc}"
+        )
         return None
 
 

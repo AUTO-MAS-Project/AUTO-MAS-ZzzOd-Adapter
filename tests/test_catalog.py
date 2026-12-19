@@ -241,8 +241,7 @@ def test_plugin_catalog_discovers_repo_nested_and_dev_layouts(tmp_path):
     )
     catalog_use_dev = list_app_catalog(tmp_path)
     assert [
-        (item["app_id"], item["app_name"], item["priority"])
-        for item in catalog_use_dev
+        (item["app_id"], item["app_name"], item["priority"]) for item in catalog_use_dev
     ] == [
         ("store_plugin", "商店插件", 10),
         ("flat_plugin", "扁平插件", 15),
