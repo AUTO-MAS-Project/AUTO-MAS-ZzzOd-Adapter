@@ -252,5 +252,7 @@
   "plugins.zzzod_adapter.edit.zzzodRegionUs": "USA",
   "plugins.zzzod_adapter.edit.zzzodRegionEu": "EU",
   "plugins.zzzod_adapter.edit.zzzodRegionAsia": "Asien",
-  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "TW/HK/MO"
+  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "TW/HK/MO",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.label": "OBS-repris vid fel",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.tip": "Spara en repris endast när ett konto i den här konfigurationen misslyckas efter sista försöket. Konfigurera och aktivera OBS i verktygslådan först."
 }

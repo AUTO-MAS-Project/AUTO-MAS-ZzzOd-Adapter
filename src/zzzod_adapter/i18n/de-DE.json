@@ -252,5 +252,7 @@
   "plugins.zzzod_adapter.edit.zzzodRegionUs": "USA",
   "plugins.zzzod_adapter.edit.zzzodRegionEu": "EU",
   "plugins.zzzod_adapter.edit.zzzodRegionAsia": "Asien",
-  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "TW/HK/MO"
+  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "TW/HK/MO",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.label": "OBS-Wiederholung bei Fehlern",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.tip": "Speichert für diese Konfiguration nur beim endgültigen Fehlschlag eines Kontos ein Replay. Zuerst das OBS-Plugin in der Werkzeugkiste einrichten und aktivieren."
 }

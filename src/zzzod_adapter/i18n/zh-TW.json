@@ -252,5 +252,7 @@
   "plugins.zzzod_adapter.edit.zzzodRegionUs": "美服",
   "plugins.zzzod_adapter.edit.zzzodRegionEu": "歐服",
   "plugins.zzzod_adapter.edit.zzzodRegionAsia": "亞服",
-  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "港澳臺服"
+  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "港澳臺服",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.label": "OBS 失敗重播",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.tip": "僅在此託管的帳號最終失敗時儲存重播。請先在工具箱中設定並啟用「OBS 失敗重播」。"
 }

@@ -18,6 +18,7 @@ from auto_mas_core.services import wait_until_settled
 from .auto_proxy import ZzzOdAutoProxyWorker
 from .config import ZzzOdConfig, ZzzOdUserConfig
 from .gui_session import ZzzOdConfigWorker, ZzzOdViewWorker
+from .history import save_batch_history
 
 logger = get_logger("ZZZ-OD 调度器")
 
@@ -248,25 +249,20 @@ class ZzzOdExpander(UserExpander[ZzzOdConfig]):
                 if user.status in ("等待", "运行"):
                     await self.record_user_state(user, status="异常", reason=str(error))
                     if not prepared:
-                        try:
-                            await self.history.save_user_history(
-                                [
-                                    HistoryWrite(
-                                        time=datetime.now().astimezone(),
-                                        username=user.info.name,
-                                        script_name=self.script_info.info.name,
-                                        status="error",
-                                        message=f"账号游戏资源准备失败，未进入一条龙批次：{error}",
-                                        logs=self.script_info.current.log + str(error),
-                                    )
-                                ],
-                                script=self.script_info,
-                                user=user,
-                                log_warning=logger.warning,
-                                collect_attachments=False,
-                            )
-                        except Exception as failure:
-                            logger.warning(f"资源准备失败历史保存失败：{failure}")
+                        await save_batch_history(
+                            self,
+                            user,
+                            [
+                                HistoryWrite(
+                                    time=datetime.now().astimezone(),
+                                    username=user.info.name,
+                                    script_name=self.script_info.info.name,
+                                    status="error",
+                                    message=f"账号游戏资源准备失败，未进入一条龙批次：{error}",
+                                    logs=self.script_info.current.log + str(error),
+                                )
+                            ],
+                        )
         finally:
             if ticket is not None:
                 await wait_until_settled(

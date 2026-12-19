@@ -252,5 +252,7 @@
   "plugins.zzzod_adapter.edit.zzzodRegionUs": "北米サーバー",
   "plugins.zzzod_adapter.edit.zzzodRegionEu": "欧州サーバー",
   "plugins.zzzod_adapter.edit.zzzodRegionAsia": "アジアサーバー",
-  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "台湾・香港・マカオサーバー"
+  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "台湾・香港・マカオサーバー",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.label": "OBS 失敗時のリプレイ",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.tip": "この設定のアカウントで最終的に失敗した場合のみリプレイを保存します。先にツールボックスで OBS リプレイを設定し、有効にしてください。"
 }

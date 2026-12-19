@@ -49,6 +49,7 @@ _user_defaults = (
 
 class ZzzOdAdapter(ScriptAdapterPlugin):
     _removal: ZzzOdRemoval | None = None
+    wants = ("obs.save_replay",)
     script_type_key = "ZzzOd"
     api_router = _api
     decl = ScriptTypeDecl(

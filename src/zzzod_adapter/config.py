@@ -23,9 +23,11 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from auto_mas_core import (
+    Plugin,
     ScriptEntry,
     TagItem,
     UserEntry,
+    ui_visibility,
 )
 from auto_mas_core.host.config import (
     ConfigCollection,
@@ -523,7 +525,20 @@ class ZzzOdConfig(ScriptEntry):
             default_factory=lambda: 3, description="单次任务重试次数"
         )
 
+        failure_replay_enabled: Annotated[bool, ui(span=8)] = Field(
+            default=False, description="OBS 失败回放"
+        )
+
     Run: RunFields = Field(default_factory=RunFields)
+
+    @ui_visibility("Run.failure_replay_enabled")
+    def _failure_replay_visibility(self) -> UiVisibility:
+        return (
+            UiVisibility.SHOW
+            if Plugin.services.get("obs.save_replay") is not None
+            else UiVisibility.HIDE
+        )
+
     users: ConfigCollection[ZzzOdUserConfig] = collection(ZzzOdUserConfig)
 
     class Metadata(ScriptEntry.Info):

@@ -252,5 +252,7 @@
   "plugins.zzzod_adapter.edit.zzzodRegionUs": "美服",
   "plugins.zzzod_adapter.edit.zzzodRegionEu": "欧服",
   "plugins.zzzod_adapter.edit.zzzodRegionAsia": "亚服",
-  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "港澳台服"
+  "plugins.zzzod_adapter.edit.zzzodRegionTwHkMo": "港澳台服",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.label": "OBS 失败回放",
+  "plugins.zzzod_adapter.script.config.Run.failure_replay_enabled.tip": "仅在本托管的账号最终失败时保存回放。需在工具箱中配置并启用「OBS 失败回放」。"
 }
